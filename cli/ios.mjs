@@ -372,7 +372,7 @@ export function syncIos(root, config) {
     throw new Problem(`${source} holds no Swift file, so there is no widget to add`);
   }
   for (const name of config.shared) own[name] = { file: join(config.folder, 'shared', name) };
-  own['HomeWidgetsShared.swift'] = { file: join(here, 'HomeWidgetsShared.swift') };
+  own['HomeWidgetsShared.swift'] = { file: join(here, '../ios/Sources/HomeWidgetsPlugin/HomeWidgetsShared.swift') };
 
   const info = join(source, 'Info.plist');
   own['Info.plist'] = {

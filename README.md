@@ -98,7 +98,7 @@ A provider extends `HomeWidgetProvider` and returns `RemoteViews`:
 public class ExampleWidget extends HomeWidgetProvider {
 
     @Override
-    protected RemoteViews render(Context context, JSONObject snapshot, int widthDp, int heightDp) {
+    protected RemoteViews render(Context context, int widgetId, JSONObject snapshot, int widthDp, int heightDp) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.example_widget);
         views.setTextViewText(R.id.example_title, snapshot == null ? "Open the app" : snapshot.optString("title"));
         views.setOnClickPendingIntent(R.id.example_root, open(context, "myapp://today"));
@@ -115,9 +115,72 @@ public class ExampleWidget extends HomeWidgetProvider {
 
 `render` runs on every write, after a resize, at midnight, at those hours and when the clock or the time zone changes. The alarm is inexact and does not wake the phone. `HomeWidgetStore.read(context)` returns the snapshot anywhere else in your code.
 
-## Taps
+## Taps that open the app
 
-On iOS use `widgetURL` or `Link`; on Android `open(context, url)`. Either way the url reaches the `appUrlOpen` listener of `@capacitor/app`.
+On iOS use `widgetURL` or `Link`; on Android `open(context, url)`. Either way the url reaches the `appUrlOpen` listener of `@capacitor/app`, also when the tap starts the app. Read it there: on Android `getLaunchUrl()` does not have it.
+
+## Taps that do not
+
+A button can also leave the app closed. The tap is kept, with its name, data and time, until the app takes it.
+
+On iOS a widget has buttons from iOS 17. The intent runs in the widget's own process, and the widget is redrawn after it:
+
+```swift
+@available(iOS 17.0, *)
+struct DoneIntent: AppIntent {
+    static let title: LocalizedStringResource = "Done"
+    static let isDiscoverable = false
+
+    func perform() async throws -> some IntentResult {
+        try HomeWidgets.record("done", ["item": "42"])
+        return .result()
+    }
+}
+
+// In the view, inside if #available(iOS 17.0, *)
+Button("Done", intent: DoneIntent())
+```
+
+On Android, in `render`:
+
+```java
+views.setOnClickPendingIntent(R.id.done, action(context, "done", new JSONObject(Map.of("item", "42"))));
+```
+
+The snapshot does not change by itself: draw it together with what waits, from `HomeWidgets.actions()` in Swift and `actions(context)` in Java, so a tap shows at once.
+
+In the app, read on start, on resume and on the `action` event. Save first and remove after: a crash in between then repeats a tap, which your code must allow, and never loses it. Name the applied ids in the snapshot that already holds their effect.
+
+```ts
+const { actions } = await HomeWidgets.getActions();
+const ids = actions.map(({ id }) => id);
+for (const action of actions) await apply(action);
+await HomeWidgets.write({ snapshot: { ...numbers(), applied: ids } });
+await HomeWidgets.removeActions({ ids });
+```
+
+The widget leaves out the waiting taps whose `id` is in `applied`. Without that it draws a tap twice between `write` and `removeActions`, or, the other way round, not at all for a moment. `applied` is a name of your own, not one the plugin reads; the example that `add` writes does this on both platforms. In Swift read `HomeWidgets.actions()` before `HomeWidgets.snapshot()`.
+
+At most 200 taps wait; past that the oldest go.
+
+## Choosing what a widget shows
+
+Offer the choices in the snapshot, per kind of widget:
+
+```ts
+await HomeWidgets.write({ snapshot: { choices: { ExampleWidget: [{ id: '42', title: 'Garden' }] } } });
+```
+
+On Android name the plugin's screen in the widget's `appwidget-provider` file, and read the answer in `render` with `choice(context, widgetId)`. It is `null` when nothing was chosen or the choice is no longer offered.
+
+```xml
+android:configure="ai.techprimo.homewidgets.HomeWidgetChoiceActivity"
+android:widgetFeatures="reconfigurable"
+```
+
+`requestPin({ kind, choice })` places the widget with that choice made. The launcher of Android and of Pixel phones does not open the choosing screen for a pinned widget, whatever `widgetFeatures` says. Another maker's launcher may.
+
+On iOS use an `AppIntentConfiguration` of your own (iOS 17) whose `EntityQuery` answers from `HomeWidgets.choices("ExampleWidget")`.
 
 ## API
 
@@ -126,7 +189,11 @@ On iOS use `widgetURL` or `Link`; on Android `open(context, url)`. Either way th
 * [`write(...)`](#write)
 * [`read()`](#read)
 * [`clear()`](#clear)
-* [`getWidgetCount()`](#getwidgetcount)
+* [`getActions()`](#getactions)
+* [`removeActions(...)`](#removeactions)
+* [`getWidgets()`](#getwidgets)
+* [`requestPin(...)`](#requestpin)
+* [`addListener('action', ...)`](#addlisteneraction-)
 * [Interfaces](#interfaces)
 * [Type Aliases](#type-aliases)
 
@@ -136,6 +203,7 @@ On iOS use `widgetURL` or `Link`; on Android `open(context, url)`. Either way th
 <!--Update the source file JSDoc comments and rerun docgen to update the docs below-->
 
 What the widgets show is one JSON object, the snapshot. The app writes it, the widgets only read it.
+What a person taps in a widget waits as an action until the app takes it.
 
 ### write(...)
 
@@ -177,22 +245,96 @@ The snapshot the widgets currently read.
 clear() => Promise<void>
 ```
 
-Removes the snapshot and redraws, so the widgets show their state without one.
+Removes the snapshot and every action that waits, and redraws, so the widgets show their state without one.
 
 **Since:** 9.0.0
 
 --------------------
 
 
-### getWidgetCount()
+### getActions()
 
 ```typescript
-getWidgetCount() => Promise<WidgetCountResult>
+getActions() => Promise<ActionsResult>
 ```
 
-How many widgets of this app are on the home and lock screens.
+The taps that wait for the app, oldest first. At most 200 wait; the oldest go first.
 
-**Returns:** <code>Promise&lt;<a href="#widgetcountresult">WidgetCountResult</a>&gt;</code>
+Read them on start and on resume, apply them, save, and only then call `removeActions`:
+a crash in between repeats an action and never loses it.
+
+**Returns:** <code>Promise&lt;<a href="#actionsresult">ActionsResult</a>&gt;</code>
+
+**Since:** 9.0.0
+
+--------------------
+
+
+### removeActions(...)
+
+```typescript
+removeActions(options: RemoveActionsOptions) => Promise<void>
+```
+
+Removes the actions the app has applied and redraws. An unknown id is not an error.
+
+| Param         | Type                                                                  |
+| ------------- | --------------------------------------------------------------------- |
+| **`options`** | <code><a href="#removeactionsoptions">RemoveActionsOptions</a></code> |
+
+**Since:** 9.0.0
+
+--------------------
+
+
+### getWidgets()
+
+```typescript
+getWidgets() => Promise<WidgetsResult>
+```
+
+The widgets of this app on the home and lock screens. Rejects when they cannot be read.
+
+**Returns:** <code>Promise&lt;<a href="#widgetsresult">WidgetsResult</a>&gt;</code>
+
+**Since:** 9.0.0
+
+--------------------
+
+
+### requestPin(...)
+
+```typescript
+requestPin(options: RequestPinOptions) => Promise<RequestPinResult>
+```
+
+Asks the Android launcher to place a widget. What the person answers is not known.
+
+| Param         | Type                                                            |
+| ------------- | --------------------------------------------------------------- |
+| **`options`** | <code><a href="#requestpinoptions">RequestPinOptions</a></code> |
+
+**Returns:** <code>Promise&lt;<a href="#requestpinresult">RequestPinResult</a>&gt;</code>
+
+**Since:** 9.0.0
+
+--------------------
+
+
+### addListener('action', ...)
+
+```typescript
+addListener(eventName: 'action', listenerFunc: () => void) => Promise<PluginListenerHandle>
+```
+
+Called when a widget is tapped while the app runs. Best effort, so still read on start and on resume.
+
+| Param              | Type                       |
+| ------------------ | -------------------------- |
+| **`eventName`**    | <code>'action'</code>      |
+| **`listenerFunc`** | <code>() =&gt; void</code> |
+
+**Returns:** <code>Promise&lt;<a href="#pluginlistenerhandle">PluginListenerHandle</a>&gt;</code>
 
 **Since:** 9.0.0
 
@@ -216,11 +358,65 @@ How many widgets of this app are on the home and lock screens.
 | **`snapshot`** | <code><a href="#record">Record</a>&lt;string, unknown&gt; \| null</code> | The stored object, or `null` when nothing was written or it was cleared. | 9.0.0 |
 
 
-#### WidgetCountResult
+#### ActionsResult
 
-| Prop        | Type                | Since |
-| ----------- | ------------------- | ----- |
-| **`count`** | <code>number</code> | 9.0.0 |
+| Prop          | Type                        | Since |
+| ------------- | --------------------------- | ----- |
+| **`actions`** | <code>WidgetAction[]</code> | 9.0.0 |
+
+
+#### WidgetAction
+
+| Prop       | Type                                                             | Description                                         | Since |
+| ---------- | ---------------------------------------------------------------- | --------------------------------------------------- | ----- |
+| **`id`**   | <code>string</code>                                              |                                                     | 9.0.0 |
+| **`name`** | <code>string</code>                                              | The name the widget gave the tap.                   | 9.0.0 |
+| **`data`** | <code><a href="#record">Record</a>&lt;string, unknown&gt;</code> | What the widget sent with it, `{}` when nothing.    | 9.0.0 |
+| **`at`**   | <code>string</code>                                              | The moment of the tap, ISO with the phone's offset. | 9.0.0 |
+
+
+#### RemoveActionsOptions
+
+| Prop      | Type                  | Since |
+| --------- | --------------------- | ----- |
+| **`ids`** | <code>string[]</code> | 9.0.0 |
+
+
+#### WidgetsResult
+
+| Prop          | Type                        | Since |
+| ------------- | --------------------------- | ----- |
+| **`widgets`** | <code>PlacedWidget[]</code> | 9.0.0 |
+
+
+#### PlacedWidget
+
+| Prop       | Type                | Description                                                                                        | Since |
+| ---------- | ------------------- | -------------------------------------------------------------------------------------------------- | ----- |
+| **`kind`** | <code>string</code> | iOS: the WidgetKit kind. Android: the simple class name of the provider.                           | 9.0.0 |
+| **`size`** | <code>string</code> | iOS: the family, such as `systemSmall`. Android: the size it is drawn at in dp, such as `180x110`. | 9.0.0 |
+
+
+#### RequestPinResult
+
+| Prop            | Type                 | Description                                                            | Since |
+| --------------- | -------------------- | ---------------------------------------------------------------------- | ----- |
+| **`requested`** | <code>boolean</code> | `false` on iOS and where the launcher cannot place widgets for an app. | 9.0.0 |
+
+
+#### RequestPinOptions
+
+| Prop         | Type                | Description                                                            | Since |
+| ------------ | ------------------- | ---------------------------------------------------------------------- | ----- |
+| **`kind`**   | <code>string</code> | The simple class name of the provider.                                 | 9.0.0 |
+| **`choice`** | <code>string</code> | The id of a choice from the snapshot, already made for the new widget. | 9.0.0 |
+
+
+#### PluginListenerHandle
+
+| Prop         | Type                                      |
+| ------------ | ----------------------------------------- |
+| **`remove`** | <code>() =&gt; Promise&lt;void&gt;</code> |
 
 
 ### Type Aliases

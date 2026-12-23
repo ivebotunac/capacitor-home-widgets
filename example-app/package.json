@@ -5,7 +5,7 @@
     "ios": "test -d ios || cap add ios; capacitor-home-widgets add && cap sync ios",
     "android": "test -d android || cap add android; capacitor-home-widgets add && cap sync android",
     "build:ios": "npm run ios && xcodebuild -project ios/App/App.xcodeproj -scheme App -destination 'generic/platform=iOS Simulator' -derivedDataPath build/ios CODE_SIGN_IDENTITY=- build",
-    "build:android": "npm run android && cd android && ./gradlew assembleDebug && ./gradlew --stop"
+    "build:android": "npm run android && cd android && ./gradlew assembleDebug :capacitor-home-widgets:testDebugUnitTest && ./gradlew --stop"
   },
   "dependencies": {
     "@capacitor/android": "^9.0.0",

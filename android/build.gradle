@@ -31,6 +31,9 @@ android {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
 }
 
 repositories {
@@ -41,4 +44,6 @@ repositories {
 dependencies {
     implementation project(':capacitor-android')
     testImplementation "junit:junit:$junitVersion"
+    // The real one: android.jar has only stubs of it
+    testImplementation "org.json:json:20250517"
 }
