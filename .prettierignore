@@ -1,0 +1,5 @@
+build/
+dist/
+node_modules/
+templates/android/java/
+example-app/

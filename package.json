@@ -1,0 +1,99 @@
+{
+  "name": "capacitor-home-widgets",
+  "version": "9.0.0",
+  "description": "Home screen and lock screen widgets for Capacitor apps: one call writes what they show, one command adds your SwiftUI and Android widgets to the generated native projects.",
+  "main": "dist/plugin.cjs.js",
+  "module": "dist/esm/index.js",
+  "types": "dist/esm/index.d.ts",
+  "unpkg": "dist/plugin.js",
+  "bin": {
+    "capacitor-home-widgets": "cli/index.mjs"
+  },
+  "files": [
+    "android/src/main/",
+    "android/build.gradle",
+    "android/proguard-rules.pro",
+    "cli/",
+    "dist/",
+    "ios/Sources",
+    "templates/",
+    "Package.swift",
+    "CapacitorHomeWidgets.podspec"
+  ],
+  "author": "Ive Botunac",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ivebotunac/capacitor-home-widgets.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ivebotunac/capacitor-home-widgets/issues"
+  },
+  "homepage": "https://github.com/ivebotunac/capacitor-home-widgets#readme",
+  "keywords": [
+    "capacitor",
+    "plugin",
+    "native",
+    "ios",
+    "android",
+    "widget",
+    "widgets",
+    "home-screen",
+    "lock-screen",
+    "widgetkit",
+    "appwidget"
+  ],
+  "scripts": {
+    "verify": "npm run verify:ios && npm run verify:android && npm run verify:web && npm test",
+    "verify:ios": "xcodebuild -scheme CapacitorHomeWidgets -destination generic/platform=iOS",
+    "verify:android": "npm --prefix example-app run build:android",
+    "verify:web": "npm run build",
+    "test": "node --test test/*.test.mjs",
+    "lint": "npm run eslint && npm run prettier -- --check && npm run swiftlint -- lint",
+    "fmt": "npm run eslint -- --fix && npm run prettier -- --write && npm run swiftlint -- --fix --format",
+    "eslint": "eslint .",
+    "prettier": "prettier \"**/*.{css,html,ts,js,mjs,java}\" --plugin=prettier-plugin-java",
+    "swiftlint": "node-swiftlint",
+    "docgen": "docgen --api HomeWidgetsPlugin --output-readme README.md --output-json dist/docs.json",
+    "build": "npm run clean && npm run docgen && tsc && rollup -c rollup.config.mjs",
+    "clean": "rimraf ./dist",
+    "watch": "tsc --watch",
+    "prepublishOnly": "npm run build",
+    "release": "commit-and-tag-version"
+  },
+  "dependencies": {
+    "plist": "^3.1.0",
+    "xcode": "^4.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
+    "@capacitor/docgen": "^0.3.1",
+    "@capacitor/ios": "^9.0.0",
+    "@ionic/eslint-config": "^0.5.0",
+    "@ionic/prettier-config": "^4.0.0",
+    "@ionic/swiftlint-config": "^2.0.0",
+    "commit-and-tag-version": "^12.6.1",
+    "eslint": "^10.0.0",
+    "prettier": "^3.6.2",
+    "prettier-plugin-java": "^2.7.7",
+    "rimraf": "^6.1.0",
+    "rollup": "^4.53.2",
+    "swiftlint": "^2.0.0",
+    "typescript": "^5.9.3"
+  },
+  "peerDependencies": {
+    "@capacitor/core": ">=9.0.0"
+  },
+  "prettier": "@ionic/prettier-config",
+  "swiftlint": "@ionic/swiftlint-config",
+  "capacitor": {
+    "ios": {
+      "src": "ios"
+    },
+    "android": {
+      "src": "android"
+    }
+  }
+}

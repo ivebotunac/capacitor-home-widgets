@@ -1,0 +1,10 @@
+{
+  "appGroup": "group.{{appId}}",
+  "ios": {
+    "target": "HomeWidgets",
+    "displayName": "{{appName}}"
+  },
+  "android": {
+    "widgets": [{ "provider": "{{package}}.widgets.ExampleWidget", "info": "example_widget_info" }]
+  }
+}

@@ -1,0 +1,13 @@
+node_modules/
+dist/
+build/
+.build/
+.swiftpm/
+Package.resolved
+.gradle/
+local.properties
+.npmrc
+*.tgz
+.DS_Store
+/example-app/ios/
+/example-app/android/
