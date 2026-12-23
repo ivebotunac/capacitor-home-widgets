@@ -57,7 +57,9 @@ Leave out `ios` or `android` to skip that platform. A widget of Android can also
 
 `--dir <path>` uses another folder than `home-widgets`.
 
-`sync` is safe to repeat: a second run changes nothing. It takes away the files an earlier run added and you have since removed, and it refuses to write over a file it did not add. Run it again after `npx cap add`, after changing the folder, and after changing the app's version or signing team, which the widget target copies from the app target.
+`sync` is safe to repeat: a second run changes nothing. It takes away the files an earlier run added and you have since removed, and it refuses to write over a file it did not add. Run it again after `npx cap add`, after changing the folder, and after changing the app's version or signing team, which the widget target copies from the app target. Until then `doctor` names a version or a bundle id that does not fit the app's.
+
+On iOS the app's bundle id must be in the Xcode project: `sync` does not read an `.xcconfig`, and stops when it finds none. Setting names in needless quotes lose them, as when Xcode saves the project.
 
 The commands sign, register and upload nothing.
 

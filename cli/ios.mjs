@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { Problem, mirror, read, walk, write } from './files.mjs';
@@ -16,9 +16,12 @@ const INFO_KEY = 'HomeWidgetsAppGroup';
 // Every object this command owns in the project file starts with these eight hex digits
 const PREFIX = '48574447';
 const APPLICATION = '"com.apple.product-type.application"';
+const VERSIONS = { CFBundleShortVersionString: 'MARKETING_VERSION', CFBundleVersion: 'CURRENT_PROJECT_VERSION' };
 
-const unquote = (value) => (typeof value === 'string' ? value.replace(/^"(.*)"$/, '$1') : value);
+const unquote = (value) =>
+  typeof value === 'string' ? value.replace(/^"(.*)"$/s, (_, inner) => inner.replace(/\\(["\\])/g, '$1')) : value;
 const quote = (value) => (/^[A-Za-z0-9_./]+$/.test(value) ? value : `"${value.replace(/["\\]/g, '\\$&')}"`);
+const unread = (value) => /\$[({]/.test(value);
 const fileType = (name) =>
   ({
     swift: 'sourcecode.swift',
@@ -34,30 +37,79 @@ const fileType = (name) =>
     otf: 'file',
   })[name.split('.').pop()] ?? 'file';
 
+/** Takes the quotes off setting names that need none, as Xcode writes them; answers the names given twice. */
+function plainKeys(objects) {
+  const doubled = new Set();
+  for (const configuration of Object.values(objects.XCBuildConfiguration)) {
+    if (!configuration.buildSettings) continue;
+    const settings = {};
+    for (const [name, value] of Object.entries(configuration.buildSettings)) {
+      const key = name.replace(/^"(\w+)"$/, '$1');
+      if (key in settings) {
+        doubled.add(`${key} in ${unquote(configuration.name)}`);
+        // Xcode takes the last, but of these the first is the app's own and the second one this command once added
+        if (key === 'CODE_SIGN_ENTITLEMENTS') continue;
+      }
+      settings[key] = value;
+    }
+    configuration.buildSettings = settings;
+  }
+  return [...doubled];
+}
+
 export function openProject(root) {
   const path = join(root, 'ios/App/App.xcodeproj/project.pbxproj');
   if (!existsSync(path)) return null;
   const project = xcode.project(path);
   project.parseSync();
   const objects = project.hash.project.objects;
+  const doubled = plainKeys(objects);
   const rootId = project.hash.project.rootObject;
   const pbx = objects.PBXProject[rootId];
   const apps = pbx.targets.filter(({ value }) => objects.PBXNativeTarget[value]?.productType === APPLICATION);
   const app = apps.find(({ comment }) => comment === 'App') ?? apps[0];
   if (!app) throw new Problem(`${path} has no app target`);
-  const configurations = (listId) =>
+  const folder = join(root, 'ios/App');
+  const listed = (listId) =>
     objects.XCConfigurationList[listId].buildConfigurations.map(({ value }) => objects.XCBuildConfiguration[value]);
+  const shared = listed(pbx.buildConfigurationList);
+
+  /** A target's configurations, each reading a setting as Xcode does: its own, else the project's, variables filled in. */
+  const configurations = (target) =>
+    listed(target.buildConfigurationList).map(({ name: quoted, buildSettings }) => {
+      const name = unquote(quoted);
+      const project = shared.find((item) => unquote(item.name) === name)?.buildSettings;
+      const builtIn = { TARGET_NAME: target.name, SRCROOT: '.', PROJECT_DIR: '.' };
+      const raw = (key) => builtIn[key] ?? buildSettings[key] ?? project?.[key];
+      const expand = (value, within = []) =>
+        String(unquote(value)).replace(/\$[({](\w+)(:rfc1034identifier)?[)}]/g, (all, key, modifier) => {
+          if (within.includes(key) || raw(key) === undefined) return all;
+          const text = expand(raw(key), [...within, key]);
+          return modifier ? text.replace(/[^A-Za-z0-9.-]/g, '-') : text;
+        });
+      const get = (key) => (raw(key) === undefined ? undefined : expand(raw(key), [key]));
+      const need = (key, fallback) => {
+        const value = get(key) || fallback;
+        if (value && !unread(value)) return value;
+        const found = value ? `is ${value}, with a variable this command does not find` : 'is missing';
+        throw new Problem(
+          `${path}: ${key} of the app ${found} (${name}). Set it in the build settings of the app target`,
+        );
+      };
+      return { name, buildSettings, expand, get, need, file: (key, fallback) => join(folder, need(key, fallback)) };
+    });
   return {
     path,
-    folder: join(root, 'ios/App'),
+    folder,
+    doubled,
     project,
     objects,
     rootId,
     pbx,
     appId: app.value,
     app: objects.PBXNativeTarget[app.value],
-    appConfigurations: configurations(objects.PBXNativeTarget[app.value].buildConfigurationList),
-    projectConfigurations: configurations(pbx.buildConfigurationList),
+    configurations,
+    appConfigurations: configurations(objects.PBXNativeTarget[app.value]),
   };
 }
 
@@ -71,11 +123,12 @@ const addOnce = (list, value, comment) => {
   if (!list.some((item) => item.value === value)) list.push({ value, comment });
 };
 
+const embeds = (objects, { value }) => Number(unquote(objects.PBXCopyFilesBuildPhase[value]?.dstSubfolderSpec)) === 13;
+
 // A script that reads the built Info.plist, as Crashlytics does, makes a build cycle when it runs first
 function embedBeforeScripts(objects, app) {
-  const at = (test) => app.buildPhases.findIndex(({ value }) => test(value));
-  const embed = at((value) => Number(objects.PBXCopyFilesBuildPhase[value]?.dstSubfolderSpec) === 13);
-  const resources = at((value) => objects.PBXResourcesBuildPhase?.[value]);
+  const embed = app.buildPhases.findIndex((phase) => embeds(objects, phase));
+  const resources = app.buildPhases.findIndex(({ value }) => objects.PBXResourcesBuildPhase?.[value]);
   const script = app.buildPhases.findIndex(
     ({ value }, index) => index > resources && objects.PBXShellScriptBuildPhase?.[value],
   );
@@ -149,16 +202,22 @@ function addTarget(ios, { target, deploymentTarget, bundleIdSuffix }, files) {
   });
 
   // One configuration per app configuration, with the version and signing the app has
-  const inherited = (configuration, key) =>
-    configuration.buildSettings[key] ??
-    ios.projectConfigurations.find(({ name }) => name === configuration.name)?.buildSettings[key];
   const list = ios.appConfigurations.map((configuration) => {
-    const bundleId = unquote(inherited(configuration, 'PRODUCT_BUNDLE_IDENTIFIER'));
+    const { name } = configuration;
+    const taken = (key, fallback) => {
+      const value = configuration.get(key) ?? fallback;
+      return value === undefined ? undefined : quote(value);
+    };
+    // One this command cannot read is left out, so that of the project's .xcconfig reaches the widget
+    const version = (key) => {
+      const value = versionOf(configuration, key, appInfoPlist(configuration));
+      return unread(value) ? undefined : quote(value);
+    };
     const settings = {
       CODE_SIGN_ENTITLEMENTS: quote(`${target}/${target}.entitlements`),
-      CODE_SIGN_STYLE: inherited(configuration, 'CODE_SIGN_STYLE') ?? 'Automatic',
-      CURRENT_PROJECT_VERSION: inherited(configuration, 'CURRENT_PROJECT_VERSION') ?? 1,
-      DEVELOPMENT_TEAM: inherited(configuration, 'DEVELOPMENT_TEAM'),
+      CODE_SIGN_STYLE: taken('CODE_SIGN_STYLE', 'Automatic'),
+      CURRENT_PROJECT_VERSION: version('CFBundleVersion'),
+      DEVELOPMENT_TEAM: taken('DEVELOPMENT_TEAM'),
       GENERATE_INFOPLIST_FILE: 'NO',
       INFOPLIST_FILE: quote(`${target}/Info.plist`),
       IPHONEOS_DEPLOYMENT_TARGET: deploymentTarget,
@@ -167,22 +226,16 @@ function addTarget(ios, { target, deploymentTarget, bundleIdSuffix }, files) {
         '"@executable_path/Frameworks"',
         '"@executable_path/../../Frameworks"',
       ],
-      MARKETING_VERSION: inherited(configuration, 'MARKETING_VERSION') ?? '1.0',
-      PRODUCT_BUNDLE_IDENTIFIER: quote(`${bundleId}.${bundleIdSuffix}`),
+      MARKETING_VERSION: version('CFBundleShortVersionString'),
+      PRODUCT_BUNDLE_IDENTIFIER: quote(`${configuration.need('PRODUCT_BUNDLE_IDENTIFIER')}.${bundleIdSuffix}`),
       PRODUCT_NAME: '"$(TARGET_NAME)"',
       SDKROOT: 'iphoneos',
       SKIP_INSTALL: 'YES',
-      SWIFT_VERSION: inherited(configuration, 'SWIFT_VERSION') ?? '5.0',
-      TARGETED_DEVICE_FAMILY: inherited(configuration, 'TARGETED_DEVICE_FAMILY') ?? '"1,2"',
+      SWIFT_VERSION: taken('SWIFT_VERSION', '5.0'),
+      TARGETED_DEVICE_FAMILY: taken('TARGETED_DEVICE_FAMILY', '1,2'),
     };
-    if (settings.DEVELOPMENT_TEAM === undefined) delete settings.DEVELOPMENT_TEAM;
-    const name = unquote(configuration.name);
-    set(
-      'XCBuildConfiguration',
-      id(`configuration:${name}`),
-      { buildSettings: settings, name: configuration.name },
-      name,
-    );
+    for (const key of Object.keys(settings)) if (settings[key] === undefined) delete settings[key];
+    set('XCBuildConfiguration', id(`configuration:${name}`), { buildSettings: settings, name: quote(name) }, name);
     return { value: id(`configuration:${name}`), comment: name };
   });
   const listComment = `Build configuration list for PBXNativeTarget "${target}"`;
@@ -240,9 +293,7 @@ function addTarget(ios, { target, deploymentTarget, bundleIdSuffix }, files) {
 
   // Xcode allows one copy phase for extensions, so another extension's is reused
   objects.PBXCopyFilesBuildPhase ??= {};
-  let embed = app.buildPhases.find(
-    ({ value }) => Number(objects.PBXCopyFilesBuildPhase[value]?.dstSubfolderSpec) === 13,
-  )?.value;
+  let embed = app.buildPhases.find((phase) => embeds(objects, phase))?.value;
   if (!embed) {
     embed = id('embed');
     const name = 'Embed Foundation Extensions';
@@ -311,22 +362,20 @@ function insertBeforeEnd(file, block) {
   write(file, text.slice(0, at) + block + text.slice(at));
 }
 
-export function appEntitlements(ios) {
-  return ios.appConfigurations.map((configuration) => unquote(configuration.buildSettings.CODE_SIGN_ENTITLEMENTS));
-}
+const appInfoPlist = (configuration) => configuration.file('INFOPLIST_FILE', 'App/Info.plist');
+const once = (list) => [...new Set(list)];
 
-export function appInfoPlist(ios) {
-  const path = unquote(ios.appConfigurations[0].buildSettings.INFOPLIST_FILE) ?? 'App/Info.plist';
-  return join(ios.folder, path.replace('$(SRCROOT)/', ''));
+/** What an Info.plist says, which is a number of its own in some apps and a build setting in others. */
+function versionOf(configuration, key, info) {
+  return configuration.expand((existsSync(info) && plist.parse(read(info))[key]) || `$(${VERSIONS[key]})`);
 }
 
 function shareWithApp(ios, appGroup) {
-  const fallback = `${dirname(unquote(ios.appConfigurations[0].buildSettings.INFOPLIST_FILE) ?? 'App/Info.plist')}/App.entitlements`;
-  for (const configuration of ios.appConfigurations) {
-    configuration.buildSettings.CODE_SIGN_ENTITLEMENTS ??= quote(fallback);
+  const fallback = `${relative(ios.folder, dirname(appInfoPlist(ios.appConfigurations[0])))}/App.entitlements`;
+  for (const { get, buildSettings } of ios.appConfigurations) {
+    if (!get('CODE_SIGN_ENTITLEMENTS')) buildSettings.CODE_SIGN_ENTITLEMENTS = quote(fallback);
   }
-  for (const path of new Set(appEntitlements(ios))) {
-    const file = join(ios.folder, path.replace('$(SRCROOT)/', ''));
+  for (const file of once(ios.appConfigurations.map((configuration) => configuration.file('CODE_SIGN_ENTITLEMENTS')))) {
     if (!existsSync(file)) write(file, `${XML_HEAD}<plist version="1.0">\n<dict>\n</dict>\n</plist>\n`);
     const groups = plist.parse(read(file))[GROUP_KEY];
     if (groups?.includes(appGroup)) continue;
@@ -348,12 +397,14 @@ function shareWithApp(ios, appGroup) {
     }
   }
 
-  const info = appInfoPlist(ios);
-  const value = plist.parse(read(info))[INFO_KEY];
-  if (value === appGroup) return;
-  if (value === undefined) insertBeforeEnd(info, `\t<key>${INFO_KEY}</key>\n\t<string>${escape(appGroup)}</string>\n`);
-  else {
-    write(info, read(info).replace(new RegExp(`(<key>${INFO_KEY}</key>\\s*<string>)[^<]*`), `$1${escape(appGroup)}`));
+  for (const info of once(ios.appConfigurations.map(appInfoPlist))) {
+    const value = plist.parse(read(info))[INFO_KEY];
+    if (value === appGroup) continue;
+    if (value === undefined) {
+      insertBeforeEnd(info, `\t<key>${INFO_KEY}</key>\n\t<string>${escape(appGroup)}</string>\n`);
+    } else {
+      write(info, read(info).replace(new RegExp(`(<key>${INFO_KEY}</key>\\s*<string>)[^<]*`), `$1${escape(appGroup)}`));
+    }
   }
 }
 
@@ -363,6 +414,8 @@ export function syncIos(root, config) {
   const settings = { deploymentTarget: '16.0', bundleIdSuffix: 'widgets', ...config.ios };
   const { target } = settings;
   const source = join(config.folder, 'ios');
+  // Asked before anything is written, since a missing one stops the run
+  for (const { need } of ios.appConfigurations) need('PRODUCT_BUNDLE_IDENTIFIER');
 
   const own = {};
   for (const name of walk(source, (folder) => folder.endsWith('.xcassets'))) {
@@ -413,6 +466,27 @@ export function syncIos(root, config) {
   return target;
 }
 
+/** What Xcode or the App Store refuses when the widget target differs from the app's. */
+function unlikeApp(ios, target, info) {
+  const missing = [];
+  for (const widget of ios.configurations(target)) {
+    const { name } = widget;
+    const app = ios.appConfigurations.find((configuration) => configuration.name === name);
+    if (!app) continue;
+    const appId = app.need('PRODUCT_BUNDLE_IDENTIFIER');
+    const id = widget.get('PRODUCT_BUNDLE_IDENTIFIER') ?? 'none';
+    if (!id.startsWith(`${appId}.`)) {
+      missing.push(`a widget bundle id that starts with ${appId}. (${name} has ${id}): run sync`);
+    }
+    for (const key of Object.keys(VERSIONS)) {
+      const wanted = versionOf(app, key, appInfoPlist(app));
+      const found = versionOf(widget, key, info);
+      if (found !== wanted) missing.push(`the app's ${key} ${wanted} on the widget (${name} has ${found}): run sync`);
+    }
+  }
+  return missing;
+}
+
 export function checkIos(root, config) {
   const ios = openProject(root);
   if (!ios) return null;
@@ -422,13 +496,17 @@ export function checkIos(root, config) {
   const grouped = (value) => value[GROUP_KEY]?.includes(config.appGroup);
   const native = Object.values(ios.objects.PBXNativeTarget).find((item) => unquote(item.name) === target);
   if (!native) missing.push(`the widget extension target ${target}`);
-  if (!appEntitlements(ios).every((path) => path && has(join(ios.folder, path), grouped))) {
+  else missing.push(...unlikeApp(ios, native, join(ios.folder, target, 'Info.plist')));
+  for (const item of ios.doubled) missing.push(`one value for ${item}: the project names it twice, run sync`);
+  const signed = ({ get, file }) => get('CODE_SIGN_ENTITLEMENTS') && has(file('CODE_SIGN_ENTITLEMENTS'), grouped);
+  if (!ios.appConfigurations.every(signed)) {
     missing.push(`the App Group ${config.appGroup} on the app target`);
   }
   if (!has(join(ios.folder, target, `${target}.entitlements`), grouped)) {
     missing.push(`the App Group ${config.appGroup} on the widget target`);
   }
-  if (!has(appInfoPlist(ios), (value) => value[INFO_KEY] === config.appGroup)) {
+  const named = (value) => value[INFO_KEY] === config.appGroup;
+  if (!ios.appConfigurations.every((configuration) => has(appInfoPlist(configuration), named))) {
     missing.push(`${INFO_KEY} in the app's Info.plist`);
   }
   const swift = walk(join(config.folder, 'ios'))

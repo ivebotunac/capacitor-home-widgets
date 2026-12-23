@@ -189,6 +189,149 @@ test('the version and team the app has when synced reach the widget target', () 
   assert.equal(file(folder, PROJECT).match(/MARKETING_VERSION = 2\.5;/g).length, 4);
 });
 
+/** Rewrites the project file; `own` leaves out the objects this command made. */
+function change(folder, edit, own = false) {
+  const blocks = file(folder, PROJECT).split(/(?=^\t\t[0-9A-F]{24} )/m);
+  writeFileSync(
+    join(folder, PROJECT),
+    blocks.map((block) => (own && block.startsWith('\t\t48574447') ? block : edit(block))).join(''),
+  );
+}
+const quoteKeys = (text) => text.replace(/^(\t{4})([A-Z][A-Z0-9_]+) = /gm, '$1"$2" = ');
+const set = (key, value) => (text) =>
+  text.replaceAll(new RegExp(`(\\t${key} = )[^;]*;`, 'g'), (_, start) => `${start}${value};`);
+const remove = (key) => (text) => text.replaceAll(new RegExp(`\\t+${key} = [^;]*;\\n`, 'g'), '');
+const settings = (folder, key) =>
+  file(folder, PROJECT)
+    .split(/(?=^\t\t[0-9A-F]{24} )/m)
+    .filter((block) => block.startsWith('\t\t48574447') && block.includes('isa = XCBuildConfiguration'))
+    .map((block) => block.match(new RegExp(`\\t${key} = ([^;]*);`))?.[1]);
+
+/** An app with a version, a team and entitlements of its own. */
+function grownApp() {
+  const folder = app();
+  writeFileSync(join(folder, 'ios/App/App/Mine.entitlements'), plist.build({ 'aps-environment': 'development' }));
+  change(folder, (text) =>
+    set(
+      'MARKETING_VERSION',
+      '2.5',
+    )(set('CURRENT_PROJECT_VERSION', '7')(text)).replaceAll(
+      'INFOPLIST_FILE = App/Info.plist;',
+      'INFOPLIST_FILE = App/Info.plist;\n\t\t\t\tDEVELOPMENT_TEAM = ABCDE12345;\n\t\t\t\tCODE_SIGN_ENTITLEMENTS = App/Mine.entitlements;',
+    ),
+  );
+  return folder;
+}
+
+test('a project with its setting names in quotes comes out as one without', () => {
+  const plain = grownApp();
+  run(plain, 'add');
+  assert.deepEqual(settings(plain, 'DEVELOPMENT_TEAM'), ['ABCDE12345', 'ABCDE12345']);
+
+  const quoted = grownApp();
+  change(quoted, quoteKeys);
+  assert.match(file(quoted, PROJECT), /"PRODUCT_BUNDLE_IDENTIFIER" = /);
+  for (const command of ['add', 'sync']) {
+    assert.equal(run(quoted, command).code, 0);
+    assert.deepEqual(hashes(quoted), hashes(plain), command);
+  }
+  assert.equal(run(quoted, 'doctor').code, 0);
+  lint(quoted, PROJECT);
+
+  // What a former version left: the app's names in quotes, a second entitlements file and a widget of defaults
+  change(quoted, quoteKeys, true);
+  change(quoted, (text) =>
+    text.startsWith('\t\t48574447')
+      ? remove('DEVELOPMENT_TEAM')(
+          set(
+            'PRODUCT_BUNDLE_IDENTIFIER',
+            'undefined.widgets',
+          )(set('MARKETING_VERSION', '1.0')(set('CURRENT_PROJECT_VERSION', '1')(text))),
+        )
+      : text.replace(
+          /("CODE_SIGN_ENTITLEMENTS" = [\s\S]*?)(\n\t{3}\};)/,
+          '$1\n\t\t\t\tCODE_SIGN_ENTITLEMENTS = App/App.entitlements;$2',
+        ),
+  );
+  const { code, out } = run(quoted, 'doctor');
+  assert.equal(code, 1);
+  for (const name of ['Debug', 'Release']) {
+    assert.ok(
+      out.includes(`a widget bundle id that starts with com.getcapacitor.myapp. (${name} has undefined.widgets)`),
+    );
+    assert.ok(out.includes(`the app's CFBundleShortVersionString 2.5 on the widget (${name} has 1.0)`));
+    assert.ok(out.includes(`the app's CFBundleVersion 7 on the widget (${name} has 1)`));
+    assert.ok(out.includes(`one value for CODE_SIGN_ENTITLEMENTS in ${name}`));
+  }
+  assert.equal(run(quoted, 'sync').code, 0);
+  assert.deepEqual(hashes(quoted), hashes(plain));
+});
+
+test('an app without a bundle id that can be read stops the run before it writes', () => {
+  for (const [edit, sentence] of [
+    [remove('PRODUCT_BUNDLE_IDENTIFIER'), /PRODUCT_BUNDLE_IDENTIFIER of the app is missing \(Debug\)/],
+    [
+      set('PRODUCT_BUNDLE_IDENTIFIER', '"$(FROM_XCCONFIG)"'),
+      /PRODUCT_BUNDLE_IDENTIFIER of the app is \$\(FROM_XCCONFIG\)/,
+    ],
+  ]) {
+    const folder = app();
+    change(folder, edit);
+    const before = hashes(join(folder, 'ios'));
+    const { code, out } = run(folder, 'add');
+    assert.equal(code, 1);
+    assert.match(out, sentence);
+    assert.match(out, /Set it in the build settings of the app target\n$/);
+    assert.deepEqual(hashes(join(folder, 'ios')), before);
+  }
+});
+
+test('variables, the project and Info.plist are read as Xcode reads them', () => {
+  const folder = app();
+  // The widget sees the project's settings and not the app target's, so the value is written out
+  change(folder, (text) =>
+    set(
+      'PRODUCT_BUNDLE_IDENTIFIER',
+      '"${BASE_ID}.$(PRODUCT_NAME:rfc1034identifier)"',
+    )(set('PRODUCT_NAME', '"$(TARGET_NAME) \\"One\\""')(remove('SWIFT_VERSION')(text)))
+      .replaceAll(
+        'INFOPLIST_FILE = App/Info.plist;',
+        'INFOPLIST_FILE = "$(SRCROOT)/App/Info.plist";\n\t\t\t\tBASE_ID = com.example;\n\t\t\t\tCODE_SIGN_ENTITLEMENTS = "$(PROJECT_DIR)/App/$(TARGET_NAME)-Mine.entitlements";',
+      )
+      // Only the project's own configurations have it
+      .replace(
+        /SDKROOT = iphoneos;([\s\S]*)name = (\w+);/,
+        'SDKROOT = iphoneos;\n\t\t\t\tSWIFT_VERSION = 6.0;$1name = "$2";',
+      ),
+  );
+  const info = 'ios/App/App/Info.plist';
+  const own = { ...plist.parse(file(folder, info)), CFBundleShortVersionString: '3.1' };
+  writeFileSync(join(folder, info), plist.build(own));
+  // Release has an Info.plist of its own
+  writeFileSync(join(folder, 'ios/App/App/Release.plist'), plist.build({ ...own, CFBundleVersion: '9' }));
+  change(folder, (text) =>
+    /name = Release;/.test(text) ? text.replace('$(SRCROOT)/App/Info.plist', '$(SRCROOT)/App/Release.plist') : text,
+  );
+
+  assert.equal(run(folder, 'add').code, 0);
+  assert.deepEqual(settings(folder, 'PRODUCT_BUNDLE_IDENTIFIER'), Array(2).fill('"com.example.App--One-.widgets"'));
+  assert.deepEqual(settings(folder, 'MARKETING_VERSION'), ['3.1', '3.1']);
+  assert.deepEqual(settings(folder, 'CURRENT_PROJECT_VERSION'), ['1', '9']);
+  assert.deepEqual(settings(folder, 'SWIFT_VERSION'), ['6.0', '6.0']);
+  assert.ok(existsSync(join(folder, 'ios/App/App/App-Mine.entitlements')));
+  for (const path of [info, 'ios/App/App/Release.plist']) {
+    assert.equal(plist.parse(file(folder, path)).HomeWidgetsAppGroup, 'group.com.getcapacitor.myapp');
+  }
+  assert.equal(run(folder, 'doctor').code, 0);
+  lint(folder, PROJECT);
+
+  // A version kept in an .xcconfig reaches the widget by itself, so none is written
+  change(folder, remove('CURRENT_PROJECT_VERSION'));
+  run(folder, 'sync');
+  assert.deepEqual(settings(folder, 'CURRENT_PROJECT_VERSION'), [undefined, '9']);
+  assert.doesNotMatch(file(folder, PROJECT), /undefined/);
+});
+
 test('the extension is embedded before a run script of the app, also one already there', () => {
   const folder = app();
   const script = 'AAAAAAAAAAAAAAAAAAAAAAAA /* Upload dSYMs */';
@@ -207,25 +350,30 @@ test('the extension is embedded before a run script of the app, also one already
   assert.match(order(), /Resources[\s\S]*Embed Foundation Extensions[\s\S]*Upload dSYMs/);
 });
 
-test('a project with another extension keeps its one embed phase', () => {
-  const folder = app();
-  run(folder, 'add');
-  const other = join(folder, 'other');
-  cpSync(join(folder, 'home-widgets'), other, { recursive: true });
-  const config = JSON.parse(file(folder, 'home-widgets/config.json'));
-  writeFileSync(
-    join(other, 'config.json'),
-    JSON.stringify({ ...config, ios: { target: 'Second', bundleIdSuffix: 'second' } }),
-  );
-  // Make the first target someone else's: other ids and no record of its files
-  writeFileSync(join(folder, PROJECT), file(folder, PROJECT).replaceAll('48574447', '11111111'));
-  unlinkSync(join(folder, 'ios/App/.home-widgets-files.json'));
-  run(folder, 'sync', '--dir', 'other');
-  assert.equal(file(folder, PROJECT).match(/isa = PBXCopyFilesBuildPhase/g).length, 1);
-  assert.match(file(folder, PROJECT), /Second\.appex in Embed Foundation Extensions/);
-  assert.match(file(folder, PROJECT), /HomeWidgets\.appex in Embed Foundation Extensions/);
-  lint(folder, PROJECT);
-});
+for (const embedded of ['13', '"13"']) {
+  test(`a project with another extension keeps its one embed phase, written ${embedded}`, () => {
+    const folder = app();
+    run(folder, 'add');
+    const other = join(folder, 'other');
+    cpSync(join(folder, 'home-widgets'), other, { recursive: true });
+    const config = JSON.parse(file(folder, 'home-widgets/config.json'));
+    writeFileSync(
+      join(other, 'config.json'),
+      JSON.stringify({ ...config, ios: { target: 'Second', bundleIdSuffix: 'second' } }),
+    );
+    // Make the first target someone else's: other ids and no record of its files
+    writeFileSync(
+      join(folder, PROJECT),
+      set('dstSubfolderSpec', embedded)(file(folder, PROJECT).replaceAll('48574447', '11111111')),
+    );
+    unlinkSync(join(folder, 'ios/App/.home-widgets-files.json'));
+    run(folder, 'sync', '--dir', 'other');
+    assert.equal(file(folder, PROJECT).match(/isa = PBXCopyFilesBuildPhase/g).length, 1);
+    assert.match(file(folder, PROJECT), /Second\.appex in Embed Foundation Extensions/);
+    assert.match(file(folder, PROJECT), /HomeWidgets\.appex in Embed Foundation Extensions/);
+    lint(folder, PROJECT);
+  });
+}
 
 test('a renamed target leaves nothing of the old one', () => {
   const folder = app();
