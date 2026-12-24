@@ -35,7 +35,7 @@ export function walk(root, whole = () => false, folder = root) {
  * not. The list of them lives in `record`. A file of someone else's is never written over.
  */
 export function mirror(root, files, record) {
-  const before = existsSync(record) ? JSON.parse(read(record)) : [];
+  const before = recorded(record);
   let changed = 0;
   for (const [path, from] of Object.entries(files)) {
     const to = join(root, path);
@@ -59,6 +59,31 @@ export function mirror(root, files, record) {
   }
   write(record, JSON.stringify(Object.keys(files).sort(), null, 2) + '\n');
   return changed;
+}
+
+const recorded = (record) => (existsSync(record) ? JSON.parse(read(record)) : []);
+
+/** What `mirror` would change, for doctor. */
+export function unsynced(root, files, record) {
+  const differs = ([path, from]) => {
+    const to = join(root, path);
+    if (!existsSync(to)) return true;
+    if (from.content !== undefined || !statSync(from.file).isDirectory())
+      return !same(to, from.content ?? readFileSync(from.file));
+    const inside = walk(from.file);
+    return (
+      walk(to).join() !== inside.join() ||
+      inside.some((name) => !same(join(to, name), readFileSync(join(from.file, name))))
+    );
+  };
+  const old = Object.entries(files)
+    .filter(differs)
+    .map(([path]) => path);
+  const gone = recorded(record).filter((path) => !(path in files));
+  return [
+    ...(old.length > 0 ? [finding(`the latest copy of ${old.join(', ')}`)] : []),
+    ...(gone.length > 0 ? [finding(`the removal of ${gone.join(', ')}, no longer in the widget folder`)] : []),
+  ];
 }
 
 function removeEmptyFolders(root, folder) {

@@ -2,10 +2,12 @@ import AppIntents
 import SwiftUI
 import WidgetKit
 
-// The app writes this: HomeWidgets.write({ snapshot: { title: 'Hello', text: 'From the app' } })
+// The app writes this: HomeWidgets.write({ snapshot: { title: 'Hello', text: 'From the app', item: '7' } })
 struct Snapshot: Decodable {
     var title: String?
     var text: String?
+    // Your id of what the widget shows; a tap carries it
+    var item: String?
     // The taps the app has counted, and the ids of the last ones
     var taps: Int?
     var applied: [String]?
@@ -23,8 +25,14 @@ struct TapIntent: AppIntent {
     static let title: LocalizedStringResource = "Tap"
     static let isDiscoverable = false
 
+    @Parameter(title: "Item")
+    var item: String
+
+    init() {}
+    init(item: String) { self.item = item }
+
     func perform() async throws -> some IntentResult {
-        try HomeWidgets.record("tap", ["from": "ExampleWidget"])
+        try HomeWidgets.record("tap", ["item": item])
         return .result()
     }
 }
@@ -65,7 +73,7 @@ struct ExampleView: View {
             Text(entry.snapshot?.text ?? "Open the app").font(.subheadline).foregroundColor(.secondary)
             if #available(iOS 17.0, *) {
                 Spacer(minLength: 0)
-                Button("Tap (\(entry.taps))", intent: TapIntent())
+                Button("Tap (\(entry.taps))", intent: TapIntent(item: entry.snapshot?.item ?? ""))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

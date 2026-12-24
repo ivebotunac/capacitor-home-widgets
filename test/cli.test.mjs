@@ -8,17 +8,20 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   unlinkSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import { walk } from '../cli/files.mjs';
+import { unbundled } from '../cli/swift.mjs';
 
 const require = createRequire(import.meta.url);
 const plist = require('plist');
@@ -29,7 +32,7 @@ const assets = join(root, 'node_modules/@capacitor/cli/assets');
 
 /** An app as `cap add` leaves it, from the templates Capacitor's own CLI unpacks. */
 function app() {
-  const folder = mkdtempSync(join(tmpdir(), 'home-widgets-'));
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'home-widgets-')));
   writeFileSync(
     join(folder, 'capacitor.config.ts'),
     "export default { appId: 'com.getcapacitor.myapp', appName: 'My App' };\n",
@@ -45,7 +48,12 @@ function app() {
   const project = join(folder, 'ios/App/App.xcodeproj/project.pbxproj');
   writeFileSync(project, readFileSync(project, 'utf8').replaceAll('com.getcapacitor.App;', 'com.getcapacitor.myapp;'));
   append(folder, 'ios/App/CapApp-SPM/Package.swift', '// CapacitorHomeWidgets\n');
-  append(folder, 'android/capacitor.settings.gradle', "include ':capacitor-home-widgets'\n");
+  const plugin = relative(join(folder, 'android'), join(root, 'android'));
+  append(
+    folder,
+    'android/capacitor.settings.gradle',
+    `include ':capacitor-home-widgets'\nproject(':capacitor-home-widgets').projectDir = new File('${plugin}')\n`,
+  );
   return folder;
 }
 
@@ -131,6 +139,166 @@ test('doctor is quiet on a synced app and names what was taken away', () => {
   assert.match(out, /App Group group\.com\.getcapacitor\.myapp on the app target/);
   assert.match(out, /the receiver com\.getcapacitor\.myapp\.widgets\.ExampleWidget/);
   assert.match(out, /a preview: res\/xml\/example_widget_info\.xml/);
+});
+
+const findings = (folder) => {
+  const { ios, android } = JSON.parse(run(folder, 'doctor', '--json').out);
+  return [...(ios ?? []), ...(android ?? [])].map(({ missing }) => missing);
+};
+
+test('doctor names what differs between the folder and its copies', () => {
+  const folder = app();
+  run(folder, 'add');
+  const icons = 'home-widgets/ios/Icons.xcassets/Contents.json';
+  append(folder, icons, '{}');
+  append(folder, 'home-widgets/ios/Extra.swift', 'let extra = 1\n');
+  assert.deepEqual(findings(folder), ['the latest copy of HomeWidgets/Extra.swift, HomeWidgets/Icons.xcassets']);
+  const settled = () => {
+    assert.equal(run(folder, 'sync').code, 0);
+    assert.deepEqual(findings(folder), []);
+  };
+  settled();
+
+  append(folder, 'home-widgets/ios/Widgets.swift', '// changed\n');
+  append(folder, icons, ' ');
+  assert.deepEqual(findings(folder), ['the latest copy of HomeWidgets/Icons.xcassets, HomeWidgets/Widgets.swift']);
+  settled();
+
+  unlinkSync(join(folder, 'ios/App/HomeWidgets/Extra.swift'));
+  unlinkSync(join(folder, 'android/app/src/main/res/layout/example_widget.xml'));
+  assert.deepEqual(findings(folder).slice(0, 2), [
+    'the latest copy of HomeWidgets/Extra.swift',
+    'the latest copy of res/layout/example_widget.xml',
+  ]);
+  settled();
+
+  unlinkSync(join(folder, 'home-widgets/ios/Extra.swift'));
+  assert.deepEqual(findings(folder), ['the removal of HomeWidgets/Extra.swift, no longer in the widget folder']);
+  settled();
+
+  const config = JSON.parse(file(folder, 'home-widgets/config.json'));
+  config.ios.deploymentTarget = '17.0';
+  config.android.widgets[0].label = 'Other';
+  writeFileSync(join(folder, 'home-widgets/config.json'), JSON.stringify(config));
+  assert.deepEqual(findings(folder), [
+    'the deployment target 17.0 of config.json on the widget target',
+    'the widgets in the manifest as config.json has them',
+  ]);
+  settled();
+});
+
+test('doctor names a drawable, a layout and a string that exist nowhere', () => {
+  const folder = app();
+  run(folder, 'add');
+  const res = 'home-widgets/android/res';
+  const own = file(folder, `${res}/layout/example_widget.xml`);
+  const show = (...lines) => {
+    const views = lines.map((line) => `<TextView ${line} />`).join('\n');
+    writeFileSync(join(folder, `${res}/layout/example_widget.xml`), own.replace(/(?=<\/LinearLayout>)/, views));
+    run(folder, 'sync');
+    return findings(folder);
+  };
+  const lost = (name) => `@${name}, which res/layout/example_widget.xml names`;
+  assert.notEqual(own, own.replace(/(?=<\/LinearLayout>)/, 'x'));
+  assert.deepEqual(show('android:background="@drawable/plant"', 'android:text="@string/water"'), [
+    lost('drawable/plant'),
+    lost('string/water'),
+  ]);
+  const { fix } = JSON.parse(run(folder, 'doctor', '--json').out).android[0];
+  assert.match(fix, /^Put plant\.png into shared\/ of the widget folder, .* sync$/);
+
+  // There after all: shared, in the widget folder's values, in the app, from the plugin, from the system
+  append(folder, 'home-widgets/shared/plant.png', 'png');
+  append(folder, `${res}/values/widgets.xml`, '<resources><string name="water">Water</string></resources>');
+  assert.deepEqual(
+    show(
+      'android:background="@drawable/plant"',
+      'android:text="@string/water"',
+      'android:hint="@string/app_name"',
+      'android:text="@android:string/ok"',
+      'tools:text="@string/only_in_the_editor"',
+    ),
+    [],
+  );
+  assert.deepEqual(show('android:text="@string/water" /> <!-- "@drawable/old" --> <TextView'), []);
+
+  const info = `${res}/xml/example_widget_info.xml`;
+  const good = file(folder, info);
+  writeFileSync(join(folder, info), good.replace(/previewLayout="[^"]*"/, 'previewLayout="@layout/other"'));
+  run(folder, 'sync');
+  assert.ok(findings(folder).includes('@layout/other, which res/xml/example_widget_info.xml names'));
+  writeFileSync(join(folder, info), good);
+
+  // From here on it may come from elsewhere, so doctor cannot know
+  const gradle = join(folder, 'android/app/build.gradle');
+  const before = readFileSync(gradle, 'utf8');
+  const doubtful = [
+    'dependencies { implementation "com.example:icons:1.0" }',
+    'dependencies {\n    implementation "com.example:icons:1.0"\n}',
+    'dependencies {\n    implementation files("libs/icons.aar")\n}',
+    'dependencies {\n    implementation "androidx.core:core:1.0", "com.example:icons:1.0"\n}',
+    'android { sourceSets { main { res.srcDirs += "../icons" } } }',
+    'android { defaultConfig { resValue "string", "lost", "x" } }',
+    'apply from: "icons.gradle"',
+  ];
+  assert.deepEqual(show('android:text="@string/lost"'), [lost('string/lost')]);
+  for (const line of doubtful) {
+    writeFileSync(gradle, `${before}\n${line}\n`);
+    assert.deepEqual(findings(folder), [], line);
+  }
+
+  // Unless the last build listed what the libraries hold
+  writeFileSync(gradle, `${before}\n${doubtful[1]}\n`);
+  const built = 'android/app/build/intermediates';
+  const list = `${built}/runtime_symbol_list/debug/processDebugResources/R.txt`;
+  append(folder, list, 'int string app_name 0x7f010000\nint string other 0x7f010001\n');
+  append(
+    folder,
+    `${built}/local_only_symbol_list/debug/parseDebugLocalResources/R-def.txt`,
+    'R_DEF: x\nstring app_name\n',
+  );
+  const later = Date.now() / 1000 + 10;
+  utimesSync(join(folder, list), later, later);
+  assert.deepEqual(findings(folder), [lost('string/lost')]);
+  append(folder, list, 'int string lost 0x7f010002\n');
+  utimesSync(join(folder, list), later, later);
+  assert.deepEqual(findings(folder), []);
+});
+
+test('doctor names a widget that stands in no WidgetBundle', () => {
+  const folder = app();
+  run(folder, 'add');
+  const swift = join(folder, 'home-widgets/ios/Widgets.swift');
+  writeFileSync(swift, readFileSync(swift, 'utf8').replace(/^ +ExampleWidget\(\)\n/m, '        // ExampleWidget()\n'));
+  run(folder, 'sync');
+  const { ios } = JSON.parse(run(folder, 'doctor', '--json').out);
+  assert.deepEqual(
+    ios.map(({ missing }) => missing),
+    ['ExampleWidget in a WidgetBundle'],
+  );
+  assert.match(ios[0].fix, /^Add ExampleWidget\(\) to the body of the WidgetBundle/);
+});
+
+test('a widget is in the app in more ways than its name in the bundle', () => {
+  const widget = 'struct A: Widget { var body: some WidgetConfiguration { x } }';
+  const bundle = (body) => `@main struct All: WidgetBundle { var body: some Widget { ${body} } }`;
+  for (const [body, lost] of [
+    ['B()', ['A']],
+    ['B() // A()', ['A']],
+    ['B("A()")', ['A']],
+    ['A()', []],
+    ['if #available(iOS 17.0, *) { A() }', []],
+    ['A.init()', []],
+    ['Two<A>(A.self)', []],
+    ['Holder<A>()', []],
+    ['B() } typealias B = A; var other: some Widget { B()', []],
+    ['B(kind: A.kind)', ['A']],
+  ]) {
+    assert.deepEqual(unbundled([widget, bundle(body)]), lost, body);
+  }
+  assert.deepEqual(unbundled([`@main ${widget}`]), []);
+  assert.deepEqual(unbundled([`${widget}\n#Preview(as: .systemSmall) { A() } timeline: { e }`]), ['A']);
+  assert.deepEqual(unbundled(['struct V: View { }', 'struct P: TimelineProvider { }']), []);
 });
 
 test('a file taken out of the folder leaves both projects', () => {

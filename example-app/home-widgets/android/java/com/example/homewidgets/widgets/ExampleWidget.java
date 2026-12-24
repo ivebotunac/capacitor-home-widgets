@@ -4,6 +4,7 @@ import ai.techprimo.homewidgets.HomeWidgetAction;
 import ai.techprimo.homewidgets.HomeWidgetProvider;
 import android.content.Context;
 import android.widget.RemoteViews;
+import java.util.Collections;
 import org.json.JSONObject;
 import com.example.homewidgets.R;
 
@@ -17,7 +18,9 @@ public class ExampleWidget extends HomeWidgetProvider {
         views.setOnClickPendingIntent(R.id.example_root, open(context, null));
         // Kept for the app, which stays closed; it reads them with HomeWidgets.getActions()
         views.setTextViewText(R.id.example_tap, "Tap (" + taps(context, snapshot) + ")");
-        views.setOnClickPendingIntent(R.id.example_tap, action(context, "tap", null));
+        // Your id of what the widget shows; the tap carries it
+        String item = snapshot == null ? "" : snapshot.optString("item");
+        views.setOnClickPendingIntent(R.id.example_tap, action(context, "tap", new JSONObject(Collections.singletonMap("item", item))));
         return views;
     }
 

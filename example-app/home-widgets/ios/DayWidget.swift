@@ -14,21 +14,24 @@ struct DayEntry: TimelineEntry {
 }
 
 struct DayProvider: TimelineProvider {
-    func placeholder(in context: Context) -> DayEntry { DayEntry(date: Date(), done: 2, goal: 3) }
+    static let example = DayEntry(date: Date(), done: 2, goal: 3)
+
+    func placeholder(in context: Context) -> DayEntry { Self.example }
 
     func getSnapshot(in context: Context, completion: @escaping (DayEntry) -> Void) {
-        completion(context.isPreview ? placeholder(in: context) : entry(Date()))
+        completion(context.isPreview ? Self.example : Self.entry(Date()))
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<DayEntry>) -> Void) {
-        completion(Timeline(entries: HomeWidgets.dates().map(entry), policy: .atEnd))
+        completion(Timeline(entries: HomeWidgets.dates().map { Self.entry($0) }, policy: .atEnd))
     }
 
     // What was done belongs to its day, so the entry of the coming midnight starts at 0
-    private func entry(_ date: Date) -> DayEntry {
+    static func entry(_ date: Date, goal: Int? = nil) -> DayEntry {
         let snapshot: DaySnapshot? = HomeWidgets.snapshot()
         let day = Date.ISO8601FormatStyle(timeZone: .current).year().month().day().format(date)
-        return DayEntry(date: date, done: snapshot?.day == day ? snapshot?.done ?? 0 : 0, goal: max(snapshot?.goal ?? 3, 1))
+        let done = snapshot?.day == day ? snapshot?.done ?? 0 : 0
+        return DayEntry(date: date, done: done, goal: max(goal ?? snapshot?.goal ?? 3, 1))
     }
 }
 
@@ -37,6 +40,15 @@ struct DayView: View {
     let entry: DayEntry
 
     var body: some View {
+        let view = content.widgetURL(URL(string: "myapp://day"))
+        if #available(iOS 17.0, *) {
+            view.containerBackground(.background, for: .widget)
+        } else {
+            view
+        }
+    }
+
+    @ViewBuilder private var content: some View {
         if family == .accessoryCircular {
             Gauge(value: Double(min(entry.done, entry.goal)), in: 0...Double(entry.goal)) {
                 Text("Today")
@@ -56,16 +68,19 @@ struct DayView: View {
 
 struct DayWidget: Widget {
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: "DayWidget", provider: DayProvider()) { entry in
-            let view = DayView(entry: entry).widgetURL(URL(string: "myapp://day"))
-            if #available(iOS 17.0, *) {
-                view.containerBackground(.background, for: .widget)
-            } else {
-                view
+        configuration
+            .configurationDisplayName("Today")
+            .description("What is done today.")
+            .supportedFamilies([.systemSmall, .accessoryCircular])
+    }
+
+    private var configuration: some WidgetConfiguration {
+        // Only for choosing, with DayChoice.swift
+        if #available(iOS 17.0, *) {
+            return AppIntentConfiguration(kind: "DayWidget", intent: ChooseGoal.self, provider: GoalProvider()) {
+                DayView(entry: $0)
             }
         }
-        .configurationDisplayName("Today")
-        .description("What is done today.")
-        .supportedFamilies([.systemSmall, .accessoryCircular])
+        return StaticConfiguration(kind: "DayWidget", provider: DayProvider()) { DayView(entry: $0) }
     }
 }

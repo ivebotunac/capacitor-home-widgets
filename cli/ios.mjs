@@ -4,7 +4,8 @@ import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { Problem, finding, mirror, read, unmirror, walk, write } from './files.mjs';
+import { Problem, finding, mirror, read, unmirror, unsynced, walk, write } from './files.mjs';
+import { unbundled } from './swift.mjs';
 
 const require = createRequire(import.meta.url);
 const xcode = require('xcode');
@@ -409,21 +410,17 @@ function shareWithApp(ios, appGroup) {
   }
 }
 
-export function syncIos(root, config) {
-  const ios = openProject(root);
-  if (!ios) return null;
-  const settings = { deploymentTarget: '16.0', bundleIdSuffix: 'widgets', ...config.ios };
+const settingsOf = (config) => ({ deploymentTarget: '16.0', bundleIdSuffix: 'widgets', ...config.ios });
+
+/** What the folder of the widget target holds. */
+function contents(config) {
+  const settings = settingsOf(config);
   const { target } = settings;
   const source = join(config.folder, 'ios');
-  // Asked before anything is written, since a missing one stops the run
-  for (const { need } of ios.appConfigurations) need('PRODUCT_BUNDLE_IDENTIFIER');
 
   const own = {};
   for (const name of walk(source, (folder) => folder.endsWith('.xcassets'))) {
     if (name !== 'Info.plist' && !name.endsWith('.entitlements')) own[name] = { file: join(source, name) };
-  }
-  if (!Object.keys(own).some((name) => name.endsWith('.swift'))) {
-    throw new Problem(`${source} holds no Swift file, so there is no widget to add`);
   }
   for (const name of config.shared) own[name] = { file: join(config.folder, 'shared', name) };
   own['HomeWidgetsShared.swift'] = { file: join(here, '../ios/Sources/HomeWidgetsPlugin/HomeWidgetsShared.swift') };
@@ -457,8 +454,26 @@ export function syncIos(root, config) {
       ) + '\n',
   };
 
-  const files = Object.fromEntries(Object.entries(own).map(([name, from]) => [`${target}/${name}`, from]));
-  mirror(ios.folder, files, record(ios));
+  return own;
+}
+
+const under = (target, own) =>
+  Object.fromEntries(Object.entries(own).map(([name, from]) => [`${target}/${name}`, from]));
+const swiftFiles = (config) => walk(join(config.folder, 'ios')).filter((name) => name.endsWith('.swift'));
+
+export function syncIos(root, config) {
+  const ios = openProject(root);
+  if (!ios) return null;
+  const settings = settingsOf(config);
+  const { target } = settings;
+  // Both asked before anything is written, since a missing one stops the run
+  for (const { need } of ios.appConfigurations) need('PRODUCT_BUNDLE_IDENTIFIER');
+  if (swiftFiles(config).length === 0) {
+    throw new Problem(`${join(config.folder, 'ios')} holds no Swift file, so there is no widget to add`);
+  }
+
+  const own = contents(config);
+  mirror(ios.folder, under(target, own), record(ios));
   addTarget(ios, settings, Object.keys(own).sort());
   shareWithApp(ios, config.appGroup);
   write(ios.path, ios.project.writeSync());
@@ -513,13 +528,18 @@ function unlikeApp(ios, target, info) {
 export function checkIos(root, config) {
   const ios = openProject(root);
   if (!ios) return null;
-  const missing = [];
-  const { target } = config.ios;
+  const { target, deploymentTarget } = settingsOf(config);
+  const missing = unsynced(ios.folder, under(target, contents(config)), record(ios));
   const has = (file, test) => existsSync(file) && test(plist.parse(read(file)));
   const grouped = (value) => value[GROUP_KEY]?.includes(config.appGroup);
   const native = Object.values(ios.objects.PBXNativeTarget).find((item) => unquote(item.name) === target);
   if (!native) missing.push(finding(`the widget extension target ${target}`));
-  else missing.push(...unlikeApp(ios, native, join(ios.folder, target, 'Info.plist')));
+  else {
+    missing.push(...unlikeApp(ios, native, join(ios.folder, target, 'Info.plist')));
+    if (ios.configurations(native).some(({ get }) => get('IPHONEOS_DEPLOYMENT_TARGET') !== deploymentTarget)) {
+      missing.push(finding(`the deployment target ${deploymentTarget} of config.json on the widget target`));
+    }
+  }
   for (const item of ios.doubled) missing.push(finding(`one value for ${item}, which the project names twice`));
   const signed = ({ get, file }) => get('CODE_SIGN_ENTITLEMENTS') && has(file('CODE_SIGN_ENTITLEMENTS'), grouped);
   if (!ios.appConfigurations.every(signed)) {
@@ -532,9 +552,15 @@ export function checkIos(root, config) {
   if (!ios.appConfigurations.every((configuration) => has(appInfoPlist(configuration), named))) {
     missing.push(finding(`${INFO_KEY} in the app's Info.plist`));
   }
-  const swift = walk(join(config.folder, 'ios'))
-    .filter((name) => name.endsWith('.swift'))
-    .map((name) => read(join(config.folder, 'ios', name)));
+  const swift = swiftFiles(config).map((name) => read(join(config.folder, 'ios', name)));
+  for (const name of unbundled(swift)) {
+    missing.push(
+      finding(
+        `${name} in a WidgetBundle`,
+        `Add ${name}() to the body of the WidgetBundle in ios/ of the widget folder and run: npx capacitor-home-widgets sync`,
+      ),
+    );
+  }
   if (!swift.some((text) => /func placeholder|#Preview/.test(text))) {
     missing.push(
       finding(

@@ -1,4 +1,5 @@
 import Foundation
+import WidgetKit
 
 func check(_ condition: Bool, _ what: String, line: UInt = #line) {
     guard !condition else { return }
@@ -24,6 +25,7 @@ let actions = folder.appendingPathComponent("home-widgets-actions")
 // Files inherit its class, so a tap written without one of its own shows below
 try FileManager.default.createDirectory(at: actions, withIntermediateDirectories: true, attributes: [.protectionKey: FileProtectionType.complete])
 try HomeWidgets.record("a", ["n": 1], in: folder)
+check(WidgetCenter.shared.reloads == 1, "a tap redraws every widget of the app")
 let first = try HomeWidgets.readActions(in: folder)[0]
 let format = ISO8601DateFormatter()
 format.formatOptions = [.withInternetDateTime, .withFractionalSeconds]

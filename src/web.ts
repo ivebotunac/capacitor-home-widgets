@@ -2,17 +2,18 @@ import { WebPlugin } from '@capacitor/core';
 
 import type { ActionsResult, HomeWidgetsPlugin, ReadResult, RequestPinResult, WidgetsResult } from './definitions';
 
+/** There are no widgets on the web, so an app calls all of this without asking where it runs. */
 export class HomeWidgetsWeb extends WebPlugin implements HomeWidgetsPlugin {
   async write(): Promise<void> {
-    throw this.unimplemented('Widgets exist on iOS and Android only.');
+    // Nothing to redraw
   }
 
   async read(): Promise<ReadResult> {
-    throw this.unimplemented('Widgets exist on iOS and Android only.');
+    return { snapshot: null };
   }
 
   async clear(): Promise<void> {
-    throw this.unimplemented('Widgets exist on iOS and Android only.');
+    // Nothing was kept
   }
 
   async getActions(): Promise<ActionsResult> {
@@ -20,7 +21,7 @@ export class HomeWidgetsWeb extends WebPlugin implements HomeWidgetsPlugin {
   }
 
   async removeActions(): Promise<void> {
-    // Nothing waits on the web
+    // Nothing waits
   }
 
   async getWidgets(): Promise<WidgetsResult> {

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import ts from 'typescript';
 
@@ -20,7 +20,9 @@ const flat = (text) => text.replace(/\s+/g, ' ').trim();
 
 /** What does not compile when each piece is a file of an app that has the plugin. */
 function errors(pieces) {
-  const files = new Map(pieces.map((code, at) => [join(root, `readme-${at}.ts`), code]));
+  const files = new Map(
+    pieces.map((code, at) => [join(root, code.match(/^\/\/ ([\w-]+\.ts)\n/)?.[1] ?? `readme-${at}.ts`), code]),
+  );
   const options = {
     strict: true,
     noEmit: true,
@@ -84,6 +86,60 @@ test('the TypeScript of the README compiles', () => {
   const found = blocks('ts');
   assert.ok(found.length > 0);
   assert.deepEqual(errors(found), []);
+});
+
+test('taps are taken one at a time, and a sign-out waits for them', async () => {
+  const folder = mkdtempSync(join(tmpdir(), 'docs-'));
+  const code = (part) => blocks('ts').find((text) => text.includes(part));
+  const js = (text) =>
+    ts
+      .transpile(text, { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext })
+      .replace("'capacitor-home-widgets'", "'./plugin.mjs'")
+      .replace("'./taps'", "'./taps.mjs'");
+  writeFileSync(
+    join(folder, 'plugin.mjs'),
+    `export const state = { waiting: [{ id: 'a' }], snapshot: null, log: [] };
+    const step = (name, work) => async (options) => {
+      state.log.push(name);
+      await new Promise((done) => setTimeout(done, 2));
+      return work?.(options);
+    };
+    export const HomeWidgets = {
+      getActions: step('get', () => ({ actions: [...state.waiting] })),
+      write: step('write', ({ snapshot }) => void (state.snapshot = snapshot)),
+      removeActions: step('remove', ({ ids }) => void (state.waiting = state.waiting.filter(({ id }) => !ids.includes(id)))),
+      clear: step('clear', () => void Object.assign(state, { snapshot: null, waiting: [] })),
+    };`,
+  );
+  writeFileSync(join(folder, 'taps.mjs'), js(code('function takeTaps')));
+  writeFileSync(join(folder, 'out.mjs'), js(code('function signOut')));
+  const load = (name) => import(pathToFileURL(join(folder, name)));
+  const [{ state }, { takeTaps }, { signOut }] = await Promise.all(['plugin.mjs', 'taps.mjs', 'out.mjs'].map(load));
+
+  const seen = [];
+  const save = async (taps) => {
+    seen.push(...taps.map(({ id }) => id));
+    return { taps: seen.length };
+  };
+  const failed = takeTaps(async () => {
+    throw new Error('offline');
+  });
+  await Promise.all([assert.rejects(failed, /offline/), takeTaps(save), takeTaps(save), signOut(async () => {})]);
+  assert.deepEqual(seen, ['a']);
+  assert.deepEqual(state.log, ['get', 'get', 'write', 'remove', 'get', 'clear']);
+  assert.equal(state.snapshot, null);
+});
+
+test('on the web every call resolves', async () => {
+  const { HomeWidgetsWeb } = await import('../src/web.ts');
+  const web = new HomeWidgetsWeb();
+  await web.write({ snapshot: {} });
+  await web.clear();
+  await web.removeActions({ ids: [] });
+  assert.deepEqual(await web.read(), { snapshot: null });
+  assert.deepEqual(await web.getActions(), { actions: [] });
+  assert.deepEqual(await web.getWidgets(), { widgets: [] });
+  assert.deepEqual(await web.requestPin({ kind: 'DayWidget' }), { requested: false });
 });
 
 test('links, commands and files the texts name exist', () => {

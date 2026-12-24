@@ -32,34 +32,41 @@
       };
       const saved = () => JSON.parse(localStorage.getItem('snapshot') ?? '{}');
       const write = (change) => {
-        const snapshot = { taps: 0, applied: [], ...saved(), title: value('title'), text: value('text'), ...change };
+        const snapshot = { taps: 0, applied: [], ...saved(), title: value('title'), text: value('text'), item: '7', ...change };
         localStorage.setItem('snapshot', JSON.stringify(snapshot));
         return widgets.write({ snapshot });
       };
-      document.getElementById('write').onclick = () => show(() => write({}));
+      // One after another: a tap, a resume and a button can come together
+      let last = Promise.resolve();
+      const inTurn = (work) => {
+        const turn = last.then(work);
+        last = turn.catch(() => {});
+        return turn;
+      };
+      document.getElementById('write').onclick = () => show(() => inTurn(() => write({})));
       document.getElementById('clear').onclick = () =>
-        show(() => {
-          localStorage.removeItem('snapshot');
-          return widgets.clear();
-        });
+        show(() =>
+          inTurn(() => {
+            localStorage.removeItem('snapshot');
+            return widgets.clear();
+          }),
+        );
       const takeTaps = async () => {
         const { actions } = await widgets.getActions();
         if (!actions.length) return;
         const { taps = 0, applied = [] } = saved();
         // Counted before a crash that came before the removal
         const fresh = actions.filter(({ id }) => !applied.includes(id));
-        for (const { name, at } of fresh) {
+        for (const { name, data, at } of fresh) {
           const item = document.createElement('li');
-          item.textContent = `${name}, ${at}`;
+          item.textContent = `${name} ${data.item}, ${at}`;
           document.getElementById('taps').append(item);
         }
         const ids = actions.map(({ id }) => id);
         await write({ taps: taps + fresh.length, applied: ids });
         await widgets.removeActions({ ids });
       };
-      // One at a time: a tap and a resume can arrive together
-      let taking = Promise.resolve();
-      const take = () => (taking = taking.then(takeTaps).catch((error) => console.error(error)));
+      const take = () => inTurn(takeTaps).catch((error) => console.error(error));
       widgets.addListener('action', take);
       document.addEventListener('visibilitychange', () => document.hidden || take());
       take();

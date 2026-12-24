@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { Problem, finding, mirror, read, unmirror, walk, write } from './files.mjs';
+import { Problem, finding, mirror, read, unmirror, unsynced, walk, write } from './files.mjs';
+import { lostResources } from './resources.mjs';
 
 const START = '<!-- capacitor-home-widgets: start -->';
 const END = '<!-- capacitor-home-widgets: end -->';
@@ -28,12 +29,11 @@ const receiver = ({ provider, info, label }) => `        <receiver
         </receiver>
 `;
 
-export function syncAndroid(root, config) {
-  const { main, manifest, record } = paths(root);
-  if (!existsSync(manifest)) return null;
-  const widgets = config.android.widgets ?? [];
-  const source = join(config.folder, 'android');
+const receivers = (config) => `${START}\n${(config.android.widgets ?? []).map(receiver).join('')}        ${END}`;
 
+/** Where each file of the widget folder goes in the app. */
+function copies(config) {
+  const source = join(config.folder, 'android');
   const files = {};
   for (const folder of ['java', 'res']) {
     for (const name of walk(join(source, folder))) {
@@ -41,10 +41,16 @@ export function syncAndroid(root, config) {
     }
   }
   for (const name of config.shared) files[`res/drawable-nodpi/${name}`] = { file: join(config.folder, 'shared', name) };
-  mirror(main, files, record);
+  return files;
+}
+
+export function syncAndroid(root, config) {
+  const { main, manifest, record } = paths(root);
+  if (!existsSync(manifest)) return null;
+  mirror(main, copies(config), record);
 
   const text = read(manifest);
-  const block = `${START}\n${widgets.map(receiver).join('')}        ${END}`;
+  const block = receivers(config);
   const at = text.indexOf(START);
   if (at >= 0) {
     write(manifest, text.slice(0, at) + block + text.slice(text.indexOf(END) + END.length));
@@ -54,7 +60,7 @@ export function syncAndroid(root, config) {
     const line = text.lastIndexOf('\n', end) + 1;
     write(manifest, `${text.slice(0, line)}        ${block}\n${text.slice(line)}`);
   }
-  return widgets.length;
+  return true;
 }
 
 export function removeAndroid(root) {
@@ -71,12 +77,18 @@ export function removeAndroid(root) {
 }
 
 export function checkAndroid(root, config) {
-  const { main, manifest } = paths(root);
+  const { main, manifest, record } = paths(root);
   if (!existsSync(manifest)) return null;
-  const missing = [];
+  const missing = unsynced(main, copies(config), record);
   const text = read(manifest);
   const resources = walk(join(main, 'res'));
-  for (const { provider, info } of config.android.widgets ?? []) {
+  const widgets = config.android.widgets ?? [];
+  const flat = (xml) => xml.replace(/\s+/g, '');
+  const there = widgets.every(({ provider }) => text.includes(`android:name="${provider}"`));
+  if (there && (widgets.length > 0 || text.includes(START)) && !flat(text).includes(flat(receivers(config)))) {
+    missing.push(finding('the widgets in the manifest as config.json has them'));
+  }
+  for (const { provider, info } of widgets) {
     const name = provider.split('.').pop();
     if (!text.includes(`android:name="${provider}"`)) missing.push(finding(`the receiver ${provider} in the manifest`));
     if (
@@ -112,6 +124,7 @@ export function checkAndroid(root, config) {
       );
     }
   }
+  missing.push(...lostResources(root, config));
   const settings = join(root, 'android/capacitor.settings.gradle');
   if (existsSync(settings) && !read(settings).includes('capacitor-home-widgets')) {
     missing.push(finding('the plugin in the app', 'Run: npx cap sync android'));

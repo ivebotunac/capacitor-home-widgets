@@ -26,8 +26,10 @@ Run them in the folder of `capacitor.config`, with `ios/` and `android/` already
 | --- | --- |
 | What a widget looks like | `home-widgets/ios/*.swift`, `home-widgets/android/res/layout/*.xml` |
 | What it reads and works out | the `TimelineProvider` in Swift, `render` in the Java provider |
+| What a person can choose for it | `choices` in the snapshot; the `AppIntentConfiguration` in Swift, `android:configure` in `*_info.xml` (README, "Choosing what a widget shows") |
 | Its name and sizes in the gallery | the `Widget` in Swift, `home-widgets/android/res/xml/*_info.xml` |
 | Images of both platforms | `home-widgets/shared/` |
+| Colours and texts on Android | a file of a new name, not `strings.xml`, in `home-widgets/android/res/values/`; `values-night/` for dark |
 | Which widgets there are | the `WidgetBundle` in Swift, `android.widgets` in `home-widgets/config.json` |
 
 Never edit what `sync` copied into `ios/App/<target>/` or `android/app/src/main/`: the next `sync` writes over it.
@@ -35,11 +37,11 @@ Never edit what `sync` copied into `ios/App/<target>/` or `android/app/src/main/
 ## Rules a widget keeps
 
 - Write finished values and texts. A widget does not call your API or your app's code.
-- Write a number with the date it belongs to and compare it with today when drawing. The widget is redrawn at midnight with the app closed, and must not show yesterday's number as today's.
+- Write a number with the date it belongs to and compare it with today when drawing. The widget is redrawn at midnight with the app closed, and must not show yesterday's number as today's. On iOS `HomeWidgets.dates()` gives the entries, four midnights ahead.
 - Every field can be missing: before the first `write`, and after an update that adds a field. In Swift make the fields optional.
 - `write` replaces the whole snapshot, which all widgets share.
 - Write a signed-out snapshot or call `clear()` at sign-out.
-- Taps that wait may come twice. Save first, remove after, and name the applied ids in the snapshot.
+- Taps that wait may come twice, and are recognised by `id`. Save first, remove after, name the applied ids in the snapshot, and run `takeTaps`, `write` and `clear` one at a time.
 - Buttons inside an iOS widget need iOS 17; put them in `if #available(iOS 17.0, *)`.
 
 ## Checking without a phone

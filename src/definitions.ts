@@ -3,6 +3,7 @@ import type { PluginListenerHandle } from '@capacitor/core';
 /**
  * What the widgets show is one JSON object, the snapshot. The app writes it, the widgets only read it.
  * What a person taps in a widget waits as an action until the app takes it.
+ * On the web every call resolves and does nothing.
  */
 export interface HomeWidgetsPlugin {
   /**
@@ -96,6 +97,8 @@ export interface ReadResult {
  */
 export interface WidgetAction {
   /**
+   * The plugin's own, another one for every tap: a repeated tap is recognised by it.
+   *
    * @since 9.0.0
    */
   id: string;

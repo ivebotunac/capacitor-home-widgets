@@ -14,7 +14,10 @@ test('the Swift the widget and the app share', { skip: process.platform !== 'dar
   const folder = mkdtempSync(join(tmpdir(), 'home-widgets-swift-'));
   const program = join(folder, 'checks');
   const sources = ['ios/Sources/HomeWidgetsPlugin/HomeWidgetsShared.swift', 'test/ios/main.swift'];
-  execFileSync('xcrun', ['swiftc', ...sources.map((path) => join(root, path)), '-o', program], { stdio: 'pipe' });
+  const swiftc = (...args) => execFileSync('xcrun', ['swiftc', ...args], { cwd: folder, stdio: 'pipe' });
+  const library = ['-emit-library', '-static', '-emit-module', '-parse-as-library', '-module-name', 'WidgetKit'];
+  swiftc(...library, join(root, 'test/ios/WidgetKit.swift'), '-o', 'libWidgetKit.a');
+  swiftc('-I', '.', '-L', '.', '-lWidgetKit', ...sources.map((path) => join(root, path)), '-o', program);
   mkdirSync(join(folder, 'group'));
   assert.match(execFileSync(program, [join(folder, 'group')], { encoding: 'utf8' }), /all checks passed/);
 });

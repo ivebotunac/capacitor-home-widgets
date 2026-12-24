@@ -1,5 +1,6 @@
 // Part of the plugin, and copied into the widget target by capacitor-home-widgets; edits to the copy are overwritten.
 import Foundation
+import WidgetKit
 
 enum HomeWidgets {
     /// Something a person can choose for a widget, from `choices` in the snapshot.
@@ -86,6 +87,8 @@ enum HomeWidgets {
             CFNotificationCenterPostNotification(
                 CFNotificationCenterGetDarwinNotifyCenter(), CFNotificationName(actionNotification), nil, nil, true)
         }
+        // By itself the system redraws only the widget that was tapped
+        WidgetCenter.shared.reloadAllTimelines()
     }
 
     /// The taps the app has not taken yet, oldest first.
