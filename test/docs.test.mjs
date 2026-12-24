@@ -142,6 +142,12 @@ test('on the web every call resolves', async () => {
   assert.deepEqual(await web.requestPin({ kind: 'DayWidget' }), { requested: false });
 });
 
+test('Package.swift names Capacitor by its repository', () => {
+  // cap sync in example-app writes a local path here, which must not be packed
+  const [dependency] = read('Package.swift').match(/\.package\(.*\)/);
+  assert.equal(dependency, '.package(url: "https://github.com/ionic-team/capacitor.git", from: "9.0.0")');
+});
+
 test('links, commands and files the texts name exist', () => {
   const { bin, files } = JSON.parse(read('package.json'));
   assert.ok(files.includes('AGENTS.md') && files.includes('config.schema.json'));

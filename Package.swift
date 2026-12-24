@@ -10,14 +10,13 @@ let package = Package(
             targets: ["HomeWidgetsPlugin"])
     ],
     dependencies: [
-        .package(name: "capacitor-ios", path: "example-app/ios/App/CapApp-SPM/symlinks/capacitor-ios")
+        .package(url: "https://github.com/ionic-team/capacitor.git", from: "9.0.0")
     ],
     targets: [
         .target(
             name: "HomeWidgetsPlugin",
             dependencies: [
-                .product(name: "Capacitor", package: "capacitor-ios"),
-                .product(name: "Cordova", package: "capacitor-ios")
+                .product(name: "Capacitor", package: "capacitor")
             ],
             path: "ios/Sources/HomeWidgetsPlugin")
     ]
