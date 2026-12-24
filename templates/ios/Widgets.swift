@@ -77,6 +77,8 @@ struct ExampleView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        // Without it the simulator can show the text of before the tap
+        .contentTransition(.identity)
     }
 }
 

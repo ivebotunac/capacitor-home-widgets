@@ -220,7 +220,13 @@ test('doctor names a drawable, a layout and a string that exist nowhere', () => 
     ),
     [],
   );
-  assert.deepEqual(show('android:text="@string/water" /> <!-- "@drawable/old" --> <TextView'), []);
+  assert.deepEqual(show('android:text="@string/water" /> <!-- android:src="@drawable/old" --> <TextView'), []);
+
+  // Written and not synced yet: only the copies are behind
+  append(folder, 'home-widgets/shared/later.png', 'png');
+  const layout = `${res}/layout/example_widget.xml`;
+  writeFileSync(join(folder, layout), file(folder, layout).replace('@string/water', '@drawable/later'));
+  assert.ok(findings(folder).every((missing) => missing.startsWith('the latest copy of ')));
 
   const info = `${res}/xml/example_widget_info.xml`;
   const good = file(folder, info);

@@ -22,5 +22,8 @@ export function unbundled(sources) {
     .filter(([, , kinds]) => kinds.split(/,|\bwhere\b/).some((kind) => /^\s*(SwiftUI\.)?Widget\s*$/.test(kind)))
     .filter(({ index }) => !/@main\b[^{};]*$/.test(swift.slice(0, index)))
     .map(([, name]) => name)
-    .filter((name) => !new RegExp(`(?<!\\b(struct|extension)\\s+)\\b${name}\\b(?!\\s*\\.\\s*(?!init\\b|self\\b))`).test(swift));
+    .filter(
+      (name) =>
+        !new RegExp(`(?<!\\b(struct|extension)\\s+)\\b${name}\\b(?!\\s*\\.\\s*(?!init\\b|self\\b))`).test(swift),
+    );
 }
