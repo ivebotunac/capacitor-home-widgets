@@ -8,6 +8,8 @@ Home screen and lock screen widgets for Capacitor apps on iOS and Android.
 
 Capacitor 9, iOS 16 and later, Android 8 (API 26) and later.
 
+A coding agent starts with [AGENTS.md](AGENTS.md), which is also in the package.
+
 ## Install
 
 ```bash
@@ -22,6 +24,7 @@ npx capacitor-home-widgets add
 
 ```
 home-widgets/
+  README.md      what is here and the loop of edit, sync and build
   config.json
   shared/        images both platforms use: png, webp or jpg, named with a-z, 0-9 and _
   ios/           Swift files, asset catalogs, and optionally Info.plist and .entitlements keys to merge
@@ -32,6 +35,7 @@ home-widgets/
 
 ```json
 {
+  "$schema": "../node_modules/capacitor-home-widgets/config.schema.json",
   "appGroup": "group.com.example.app",
   "ios": {
     "target": "HomeWidgets",
@@ -45,7 +49,7 @@ home-widgets/
 }
 ```
 
-Leave out `ios` or `android` to skip that platform. A widget of Android can also take a `label`, a string resource such as `@string/widget_name`, for the widget picker.
+Leave out `ios` or `android` to skip that platform. A widget of Android can also take a `label` for the widget picker, a text or a string resource such as `@string/widget_name`. With `$schema` your editor completes and explains the keys; `sync` stops at one it does not know.
 
 ## Commands
 
@@ -53,7 +57,8 @@ Leave out `ios` or `android` to skip that platform. A widget of Android can also
 | --- | --- |
 | `npx capacitor-home-widgets add` | Writes the example into an empty folder, then syncs |
 | `npx capacitor-home-widgets sync` | Copies the folder into `ios/` and `android/` and wires it up |
-| `npx capacitor-home-widgets doctor` | Names what is missing and exits 1 if anything is |
+| `npx capacitor-home-widgets doctor` | Names what is missing and what to do, and exits 1 if anything is; `--json` for a machine |
+| `npx capacitor-home-widgets remove` | Takes out of `ios/` and `android/` what `sync` put there |
 
 `--dir <path>` uses another folder than `home-widgets`.
 
@@ -79,12 +84,13 @@ The snapshot is part of the phone's backup (the App Group's file on iOS, `Shared
 
 ## iOS
 
-Read the snapshot with a `Decodable` of your own, and ask for one timeline entry per moment at which the widget looks different. Both helpers come with the command:
+Read the snapshot with a `Decodable` of your own, and ask for one timeline entry per moment at which the widget looks different. The helpers come with the command:
 
 ```swift
-let snapshot: Snapshot? = HomeWidgets.snapshot()
-let dates = HomeWidgets.dates(hours: [6, 18]) // now, then every coming midnight, 6:00 and 18:00
+let snapshot: DaySnapshot? = HomeWidgets.snapshot()
 ```
+
+`HomeWidgets.dates()` answers now and every coming midnight; `dates(hours: [6, 18])` adds 6:00 and 18:00.
 
 A widget keeps the last snapshot across an app update, so your decoder must take a missing field: `snapshot()` returns `nil` when the decoding fails, and the widget then looks as if nothing was ever written.
 
@@ -94,26 +100,7 @@ For a release build, register the App Group and the widget's bundle id, `<app id
 
 ## Android
 
-A provider extends `HomeWidgetProvider` and returns `RemoteViews`:
-
-```java
-public class ExampleWidget extends HomeWidgetProvider {
-
-    @Override
-    protected RemoteViews render(Context context, int widgetId, JSONObject snapshot, int widthDp, int heightDp) {
-        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.example_widget);
-        views.setTextViewText(R.id.example_title, snapshot == null ? "Open the app" : snapshot.optString("title"));
-        views.setOnClickPendingIntent(R.id.example_root, open(context, "myapp://today"));
-        return views;
-    }
-
-    // Besides midnight, redraw at these hours
-    @Override
-    protected int[] hours(JSONObject snapshot) {
-        return new int[] { 6, 18 };
-    }
-}
-```
+A provider extends `HomeWidgetProvider` and answers `RemoteViews` from `render`; [the second widget](#a-second-widget) is a complete one. To redraw at more hours than midnight, override `hours(snapshot)` and answer, for example, `new int[] { 6, 18 }`.
 
 `render` runs on every write, after a resize, at midnight, at those hours and when the clock or the time zone changes. The alarm is inexact and does not wake the phone. `HomeWidgetStore.read(context)` returns the snapshot anywhere else in your code.
 
@@ -129,24 +116,27 @@ On iOS a widget has buttons from iOS 17. The intent runs in the widget's own pro
 
 ```swift
 @available(iOS 17.0, *)
-struct DoneIntent: AppIntent {
-    static let title: LocalizedStringResource = "Done"
+struct TapIntent: AppIntent {
+    static let title: LocalizedStringResource = "Tap"
     static let isDiscoverable = false
 
     func perform() async throws -> some IntentResult {
-        try HomeWidgets.record("done", ["item": "42"])
+        try HomeWidgets.record("tap", ["from": "ExampleWidget"])
         return .result()
     }
 }
-
-// In the view, inside if #available(iOS 17.0, *)
-Button("Done", intent: DoneIntent())
 ```
 
-On Android, in `render`:
+In the view, inside `if #available(iOS 17.0, *)`:
+
+```swift
+Button("Tap (\(entry.taps))", intent: TapIntent())
+```
+
+On Android, in `render`; the last argument is a `JSONObject` with your data, or `null`:
 
 ```java
-views.setOnClickPendingIntent(R.id.done, action(context, "done", new JSONObject(Map.of("item", "42"))));
+views.setOnClickPendingIntent(R.id.example_tap, action(context, "tap", null));
 ```
 
 The snapshot does not change by itself: draw it together with what waits, from `HomeWidgets.actions()` in Swift and `actions(context)` in Java, so a tap shows at once.
@@ -154,11 +144,17 @@ The snapshot does not change by itself: draw it together with what waits, from `
 In the app, read on start, on resume and on the `action` event. Save first and remove after: a crash in between then repeats a tap, which your code must allow, and never loses it. Name the applied ids in the snapshot that already holds their effect.
 
 ```ts
-const { actions } = await HomeWidgets.getActions();
-const ids = actions.map(({ id }) => id);
-for (const action of actions) await apply(action);
-await HomeWidgets.write({ snapshot: { ...numbers(), applied: ids } });
-await HomeWidgets.removeActions({ ids });
+import { HomeWidgets, type WidgetAction } from 'capacitor-home-widgets';
+
+// save is yours: it stores what the taps mean and answers the new snapshot
+export async function takeTaps(save: (taps: WidgetAction[]) => Promise<Record<string, unknown>>) {
+  const { actions } = await HomeWidgets.getActions();
+  if (actions.length === 0) return;
+  const snapshot = await save(actions);
+  const applied = actions.map(({ id }) => id);
+  await HomeWidgets.write({ snapshot: { ...snapshot, applied } });
+  await HomeWidgets.removeActions({ ids: applied });
+}
 ```
 
 The widget leaves out the waiting taps whose `id` is in `applied`. Without that it draws a tap twice between `write` and `removeActions`, or, the other way round, not at all for a moment. `applied` is a name of your own, not one the plugin reads; the example that `add` writes does this on both platforms. In Swift read `HomeWidgets.actions()` before `HomeWidgets.snapshot()`.
@@ -170,7 +166,13 @@ At most 200 taps wait; past that the oldest go.
 Offer the choices in the snapshot, per kind of widget:
 
 ```ts
-await HomeWidgets.write({ snapshot: { choices: { ExampleWidget: [{ id: '42', title: 'Garden' }] } } });
+import { HomeWidgets } from 'capacitor-home-widgets';
+
+const goals = [
+  { id: '3', title: '3 a day' },
+  { id: '5', title: '5 a day' },
+];
+await HomeWidgets.write({ snapshot: { choices: { DayWidget: goals } } });
 ```
 
 On Android name the plugin's screen in the widget's `appwidget-provider` file, and read the answer in `render` with `choice(context, widgetId)`. It is `null` when nothing was chosen or the choice is no longer offered.
@@ -182,7 +184,269 @@ android:widgetFeatures="reconfigurable"
 
 `requestPin({ kind, choice })` places the widget with that choice made. The launcher of Android and of Pixel phones does not open the choosing screen for a pinned widget, whatever `widgetFeatures` says. Another maker's launcher may.
 
-On iOS use an `AppIntentConfiguration` of your own (iOS 17) whose `EntityQuery` answers from `HomeWidgets.choices("ExampleWidget")`.
+On iOS use an `AppIntentConfiguration` of your own (iOS 17) whose `EntityQuery` answers from `HomeWidgets.choices("DayWidget")`.
+
+## Recipes
+
+They all use `DayWidget`, a second widget that shows how many things are done today. `example-app` builds it.
+
+### Change the look
+
+Edit the body of `ExampleView` in `home-widgets/ios/Widgets.swift` and `home-widgets/android/res/layout/example_widget.xml`, then run `sync` and build. An Android widget takes only the [views of RemoteViews](https://developer.android.com/reference/android/widget/RemoteViews): `TextView`, `ImageView`, `Button`, `ProgressBar`, `LinearLayout`, `FrameLayout` and a few more, and no `ConstraintLayout`.
+
+### A second widget
+
+It shows an image, so first put a `leaf.png` of your own into `home-widgets/shared/`: without it the Android build stops at `@drawable/leaf`.
+
+On iOS add `home-widgets/ios/DayWidget.swift`, and `DayWidget()` under `ExampleWidget()` in the `WidgetBundle` of `Widgets.swift`:
+
+```swift
+import SwiftUI
+import WidgetKit
+
+struct DaySnapshot: Decodable {
+    var day: String?
+    var done: Int?
+    var goal: Int?
+}
+
+struct DayEntry: TimelineEntry {
+    let date: Date
+    let done: Int
+    let goal: Int
+}
+
+struct DayProvider: TimelineProvider {
+    func placeholder(in context: Context) -> DayEntry { DayEntry(date: Date(), done: 2, goal: 3) }
+
+    func getSnapshot(in context: Context, completion: @escaping (DayEntry) -> Void) {
+        completion(context.isPreview ? placeholder(in: context) : entry(Date()))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<DayEntry>) -> Void) {
+        completion(Timeline(entries: HomeWidgets.dates().map(entry), policy: .atEnd))
+    }
+
+    // What was done belongs to its day, so the entry of the coming midnight starts at 0
+    private func entry(_ date: Date) -> DayEntry {
+        let snapshot: DaySnapshot? = HomeWidgets.snapshot()
+        let day = Date.ISO8601FormatStyle(timeZone: .current).year().month().day().format(date)
+        return DayEntry(date: date, done: snapshot?.day == day ? snapshot?.done ?? 0 : 0, goal: max(snapshot?.goal ?? 3, 1))
+    }
+}
+
+struct DayView: View {
+    @Environment(\.widgetFamily) private var family
+    let entry: DayEntry
+
+    var body: some View {
+        if family == .accessoryCircular {
+            Gauge(value: Double(min(entry.done, entry.goal)), in: 0...Double(entry.goal)) {
+                Text("Today")
+            } currentValueLabel: {
+                Text("\(entry.done)")
+            }
+            .gaugeStyle(.accessoryCircularCapacity)
+        } else {
+            VStack(spacing: 8) {
+                Image(uiImage: UIImage(named: "leaf.png") ?? UIImage()).resizable().scaledToFit().frame(height: 48)
+                Text("\(entry.done) of \(entry.goal)").font(.headline)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+struct DayWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: "DayWidget", provider: DayProvider()) { entry in
+            let view = DayView(entry: entry).widgetURL(URL(string: "myapp://day"))
+            if #available(iOS 17.0, *) {
+                view.containerBackground(.background, for: .widget)
+            } else {
+                view
+            }
+        }
+        .configurationDisplayName("Today")
+        .description("What is done today.")
+        .supportedFamilies([.systemSmall, .accessoryCircular])
+    }
+}
+```
+
+On Android add the provider beside `ExampleWidget.java`, with your own package in place of `com.example.homewidgets`:
+
+```java
+package com.example.homewidgets.widgets;
+
+import ai.techprimo.homewidgets.HomeWidgetProvider;
+import android.content.Context;
+import android.widget.RemoteViews;
+import com.example.homewidgets.R;
+import java.time.LocalDate;
+import org.json.JSONObject;
+
+public class DayWidget extends HomeWidgetProvider {
+
+    @Override
+    protected RemoteViews render(Context context, int widgetId, JSONObject snapshot, int widthDp, int heightDp) {
+        // What was done belongs to its day, so the redraw at midnight starts at 0
+        boolean today = snapshot != null && LocalDate.now().toString().equals(snapshot.optString("day"));
+        int done = today ? snapshot.optInt("done") : 0;
+        String chosen = choice(context, widgetId);
+        int goal = chosen != null ? Integer.parseInt(chosen) : snapshot == null ? 3 : snapshot.optInt("goal", 3);
+
+        RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.day_widget);
+        views.setTextViewText(R.id.day_text, done + " of " + goal);
+        views.setOnClickPendingIntent(R.id.day_root, open(context, "myapp://day"));
+        return views;
+    }
+}
+```
+
+Its layout, `home-widgets/android/res/layout/day_widget.xml`:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/day_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="?android:attr/colorBackground"
+    android:gravity="center"
+    android:orientation="vertical">
+
+    <ImageView
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:contentDescription="@null"
+        android:src="@drawable/leaf" />
+
+    <TextView
+        android:id="@+id/day_text"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="2 of 3"
+        android:textSize="16sp"
+        android:textStyle="bold" />
+</LinearLayout>
+```
+
+Its size and preview, `home-widgets/android/res/xml/day_widget_info.xml`. The last two lines are for [choosing](#choosing-what-a-widget-shows); leave them out if there is nothing to choose:
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:initialLayout="@layout/day_widget"
+    android:previewLayout="@layout/day_widget"
+    android:minWidth="110dp"
+    android:minHeight="80dp"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:resizeMode="horizontal|vertical"
+    android:widgetCategory="home_screen"
+    android:configure="ai.techprimo.homewidgets.HomeWidgetChoiceActivity"
+    android:widgetFeatures="reconfigurable" />
+```
+
+And its line in `home-widgets/config.json`:
+
+```json
+{
+  "$schema": "../node_modules/capacitor-home-widgets/config.schema.json",
+  "appGroup": "group.com.example.homewidgets",
+  "ios": {
+    "target": "HomeWidgets",
+    "displayName": "Home Widgets"
+  },
+  "android": {
+    "widgets": [
+      { "provider": "com.example.homewidgets.widgets.ExampleWidget", "info": "example_widget_info" },
+      { "provider": "com.example.homewidgets.widgets.DayWidget", "info": "day_widget_info", "label": "Today" }
+    ]
+  }
+}
+```
+
+### An image
+
+Put `leaf.png` into `home-widgets/shared/`. `DayWidget` shows it with `UIImage(named: "leaf.png")` in Swift, the extension included, and with `@drawable/leaf` in the layout.
+
+### A tap that opens a screen
+
+`DayWidget` opens `myapp://day`: `widgetURL` in Swift, `open(context, url)` in Java. The url goes to your own app only, so the scheme needs no registration. In the app, with `@capacitor/app`:
+
+```ts
+import { App } from '@capacitor/app';
+
+// Early in the start of the app: a tap that starts it is delivered here too
+export function openScreens(go: (path: string) => void) {
+  return App.addListener('appUrlOpen', ({ url }) => {
+    if (url.startsWith('myapp://')) go(url.replace('myapp:/', ''));
+  });
+}
+```
+
+`go` is your router; it gets `/day`.
+
+### A value that turns at midnight
+
+Write the number with its day, in the phone's time zone. `DayWidget` compares that day with its own and shows 0 from midnight on, also when the app is not opened:
+
+```ts
+import { HomeWidgets } from 'capacitor-home-widgets';
+
+export function writeDay(done: number, goal: number) {
+  const now = new Date();
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, '0')).join('-');
+  return HomeWidgets.write({ snapshot: { day, done, goal } });
+}
+```
+
+`write` replaces the whole snapshot, so put in what the other widgets read too.
+
+### Clearing at sign-out
+
+```ts
+import { HomeWidgets } from 'capacitor-home-widgets';
+
+export async function signOut(leave: () => Promise<void>) {
+  await leave();
+  await HomeWidgets.clear();
+}
+```
+
+The widgets are redrawn with no snapshot, and the waiting taps are gone. Do the same when another person signs in.
+
+### The lock screen on iOS
+
+`.accessoryCircular` in `supportedFamilies` puts `DayWidget` on the lock screen, and `DayView` draws a `Gauge` for that family. The others are `.accessoryRectangular` and `.accessoryInline`. The system draws them in one colour. On Android this plugin has no lock screen widget.
+
+### Removing the plugin
+
+```bash
+npx capacitor-home-widgets remove
+npm uninstall capacitor-home-widgets
+npx cap sync
+```
+
+Take the calls out of your code too. `remove` leaves `home-widgets/`, and the App Group in the app's entitlements, which the app may use for something else.
+
+## When something goes wrong
+
+Run `npx capacitor-home-widgets doctor` first.
+
+| What you see | Why | What to do |
+| --- | --- | --- |
+| The widget is not in the gallery | The app was not built after `sync`, or never opened | Run `sync`, build, open the app once |
+| iOS always shows "Open the app" | Nothing was written, or the `Decodable` misses a field and `snapshot()` is `nil` | Make every field optional |
+| `write` fails with "No App Group" | The app is signed without the App Group | `doctor`, then turn App Groups on in the Apple account or in Xcode's Signing tab |
+| Xcode says a profile does not support App Groups | The group or the widget's bundle id is not registered | See the end of [iOS](#ios) |
+| Yesterday's number in the morning | The number is drawn without its date | [A value that turns at midnight](#a-value-that-turns-at-midnight) |
+| `getLaunchUrl()` has no url on Android | It comes to the listener only | [A tap that opens a screen](#a-tap-that-opens-a-screen) |
+| An image is missing in a release build on Android | Resource shrinking took it, since it is looked up by name | Name it in a `tools:keep` file in `res/raw` |
+| An image is one white shape on iOS 18 and later | The home screen is tinted or clear | `.widgetAccentedRenderingMode(.desaturated)` on the `Image` |
+| Xcode says "Cycle inside App" | A script phase of the app stands before the phase that embeds the widget | Run `sync`, which puts them in order |
 
 ## API
 

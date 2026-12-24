@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "config.json of capacitor-home-widgets",
+  "description": "an object with appGroup, and with ios, android or both",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["appGroup"],
+  "properties": {
+    "$schema": { "description": "the path of this schema, for the editor", "type": "string" },
+    "appGroup": {
+      "description": "the App Group the app and its widgets share on iOS, such as \"group.com.example.app\"",
+      "type": "string",
+      "pattern": "^group\\.[A-Za-z0-9_.-]+$"
+    },
+    "ios": {
+      "description": "an object with target; left out, iOS is skipped",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["target"],
+      "properties": {
+        "target": {
+          "description": "the name of the widget extension in Xcode, letters and digits, such as \"HomeWidgets\"",
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9]*$"
+        },
+        "displayName": { "description": "the name people see, such as \"My App\"", "type": "string" },
+        "bundleIdSuffix": {
+          "description": "what follows the app's bundle id and a dot, \"widgets\" when left out",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9-]+$"
+        },
+        "deploymentTarget": {
+          "description": "the lowest iOS the widgets run on, \"16.0\" when left out and not lower",
+          "type": "string",
+          "pattern": "^(1[6-9]|[2-9][0-9])(\\.[0-9]+)?$"
+        }
+      }
+    },
+    "android": {
+      "description": "an object with widgets; left out, Android is skipped",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["widgets"],
+      "properties": {
+        "widgets": {
+          "description": "a list with one object per widget",
+          "type": "array",
+          "items": {
+            "description": "an object with provider and info",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["provider", "info"],
+            "properties": {
+              "provider": {
+                "description": "the widget's class with its package, such as \"com.example.app.widgets.ExampleWidget\"",
+                "type": "string",
+                "pattern": "^([A-Za-z_][A-Za-z0-9_]*\\.)+[A-Za-z_][A-Za-z0-9_]*$"
+              },
+              "info": {
+                "description": "a file of android/res/xml without .xml, such as \"example_widget_info\"",
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]*$"
+              },
+              "label": {
+                "description": "the name in the widget picker, a text or \"@string/name\"; the app's name when left out",
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

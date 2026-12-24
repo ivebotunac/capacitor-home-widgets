@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { Problem, mirror, read, walk, write } from './files.mjs';
+import { Problem, finding, mirror, read, unmirror, walk, write } from './files.mjs';
 
 const require = createRequire(import.meta.url);
 const xcode = require('xcode');
@@ -364,6 +364,7 @@ function insertBeforeEnd(file, block) {
 
 const appInfoPlist = (configuration) => configuration.file('INFOPLIST_FILE', 'App/Info.plist');
 const once = (list) => [...new Set(list)];
+const record = (ios) => join(ios.folder, '.home-widgets-files.json');
 
 /** What an Info.plist says, which is a number of its own in some apps and a build setting in others. */
 function versionOf(configuration, key, info) {
@@ -457,13 +458,35 @@ export function syncIos(root, config) {
   };
 
   const files = Object.fromEntries(Object.entries(own).map(([name, from]) => [`${target}/${name}`, from]));
-  mirror(ios.folder, files, join(ios.folder, '.home-widgets-files.json'));
-  const before = read(ios.path);
+  mirror(ios.folder, files, record(ios));
   addTarget(ios, settings, Object.keys(own).sort());
   shareWithApp(ios, config.appGroup);
-  const after = ios.project.writeSync();
-  if (after !== before) write(ios.path, after);
+  write(ios.path, ios.project.writeSync());
   return target;
+}
+
+/** Answers what it leaves: the App Group of the app, which the app may use for more than its widgets. */
+export function removeIos(root) {
+  const ios = openProject(root);
+  if (!ios) return null;
+  const { app, objects } = ios;
+  unmirror(ios.folder, record(ios));
+  removeStale(ios, new Set());
+  // Another extension's may have been embedded through the phase this command made
+  const spent = ({ value }) => value.startsWith(PREFIX) && objects.PBXCopyFilesBuildPhase[value].files.length === 0;
+  for (const { value } of app.buildPhases.filter(spent)) {
+    delete objects.PBXCopyFilesBuildPhase[value];
+    delete objects.PBXCopyFilesBuildPhase[`${value}_comment`];
+  }
+  app.buildPhases = app.buildPhases.filter(
+    ({ value }) => objects.PBXCopyFilesBuildPhase?.[value] || !value.startsWith(PREFIX),
+  );
+  for (const isa of Object.keys(objects)) if (Object.keys(objects[isa]).length === 0) delete objects[isa];
+  for (const info of once(ios.appConfigurations.map(appInfoPlist))) {
+    write(info, read(info).replace(new RegExp(`[ \\t]*<key>${INFO_KEY}</key>\\s*<string>[^<]*</string>\\n?`), ''));
+  }
+  write(ios.path, ios.project.writeSync());
+  return once(ios.appConfigurations.map(({ get }) => get('CODE_SIGN_ENTITLEMENTS')).filter(Boolean));
 }
 
 /** What Xcode or the App Store refuses when the widget target differs from the app's. */
@@ -476,12 +499,12 @@ function unlikeApp(ios, target, info) {
     const appId = app.need('PRODUCT_BUNDLE_IDENTIFIER');
     const id = widget.get('PRODUCT_BUNDLE_IDENTIFIER') ?? 'none';
     if (!id.startsWith(`${appId}.`)) {
-      missing.push(`a widget bundle id that starts with ${appId}. (${name} has ${id}): run sync`);
+      missing.push(finding(`a widget bundle id that starts with ${appId}. (${name} has ${id})`));
     }
     for (const key of Object.keys(VERSIONS)) {
       const wanted = versionOf(app, key, appInfoPlist(app));
       const found = versionOf(widget, key, info);
-      if (found !== wanted) missing.push(`the app's ${key} ${wanted} on the widget (${name} has ${found}): run sync`);
+      if (found !== wanted) missing.push(finding(`the app's ${key} ${wanted} on the widget (${name} has ${found})`));
     }
   }
   return missing;
@@ -495,29 +518,34 @@ export function checkIos(root, config) {
   const has = (file, test) => existsSync(file) && test(plist.parse(read(file)));
   const grouped = (value) => value[GROUP_KEY]?.includes(config.appGroup);
   const native = Object.values(ios.objects.PBXNativeTarget).find((item) => unquote(item.name) === target);
-  if (!native) missing.push(`the widget extension target ${target}`);
+  if (!native) missing.push(finding(`the widget extension target ${target}`));
   else missing.push(...unlikeApp(ios, native, join(ios.folder, target, 'Info.plist')));
-  for (const item of ios.doubled) missing.push(`one value for ${item}: the project names it twice, run sync`);
+  for (const item of ios.doubled) missing.push(finding(`one value for ${item}, which the project names twice`));
   const signed = ({ get, file }) => get('CODE_SIGN_ENTITLEMENTS') && has(file('CODE_SIGN_ENTITLEMENTS'), grouped);
   if (!ios.appConfigurations.every(signed)) {
-    missing.push(`the App Group ${config.appGroup} on the app target`);
+    missing.push(finding(`the App Group ${config.appGroup} on the app target`));
   }
   if (!has(join(ios.folder, target, `${target}.entitlements`), grouped)) {
-    missing.push(`the App Group ${config.appGroup} on the widget target`);
+    missing.push(finding(`the App Group ${config.appGroup} on the widget target`));
   }
   const named = (value) => value[INFO_KEY] === config.appGroup;
   if (!ios.appConfigurations.every((configuration) => has(appInfoPlist(configuration), named))) {
-    missing.push(`${INFO_KEY} in the app's Info.plist`);
+    missing.push(finding(`${INFO_KEY} in the app's Info.plist`));
   }
   const swift = walk(join(config.folder, 'ios'))
     .filter((name) => name.endsWith('.swift'))
     .map((name) => read(join(config.folder, 'ios', name)));
   if (!swift.some((text) => /func placeholder|#Preview/.test(text))) {
-    missing.push('a preview: no Swift file has a placeholder or a #Preview');
+    missing.push(
+      finding(
+        'a preview: no Swift file has a placeholder or a #Preview',
+        'Give the TimelineProvider a placeholder(in:) and run: npx capacitor-home-widgets sync',
+      ),
+    );
   }
   const spm = join(ios.folder, 'CapApp-SPM/Package.swift');
   if (existsSync(spm) && !read(spm).includes('CapacitorHomeWidgets')) {
-    missing.push('the plugin in the app: run npx cap sync ios');
+    missing.push(finding('the plugin in the app', 'Run: npx cap sync ios'));
   }
   return missing;
 }

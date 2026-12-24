@@ -12,8 +12,8 @@ public class ExampleWidget extends HomeWidgetProvider {
     @Override
     protected RemoteViews render(Context context, int widgetId, JSONObject snapshot, int widthDp, int heightDp) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.example_widget);
-        views.setTextViewText(R.id.example_title, snapshot == null ? "{{appName}}" : snapshot.optString("title"));
-        views.setTextViewText(R.id.example_text, snapshot == null ? "Open the app" : snapshot.optString("text"));
+        views.setTextViewText(R.id.example_title, snapshot == null ? "{{appName}}" : snapshot.optString("title", "{{appName}}"));
+        views.setTextViewText(R.id.example_text, snapshot == null ? "Open the app" : snapshot.optString("text", "Open the app"));
         views.setOnClickPendingIntent(R.id.example_root, open(context, null));
         // Kept for the app, which stays closed; it reads them with HomeWidgets.getActions()
         views.setTextViewText(R.id.example_tap, "Tap (" + taps(context, snapshot) + ")");

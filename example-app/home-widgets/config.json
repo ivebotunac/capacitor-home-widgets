@@ -1,10 +1,14 @@
 {
+  "$schema": "../node_modules/capacitor-home-widgets/config.schema.json",
   "appGroup": "group.com.example.homewidgets",
   "ios": {
     "target": "HomeWidgets",
     "displayName": "Home Widgets"
   },
   "android": {
-    "widgets": [{ "provider": "com.example.homewidgets.widgets.ExampleWidget", "info": "example_widget_info" }]
+    "widgets": [
+      { "provider": "com.example.homewidgets.widgets.ExampleWidget", "info": "example_widget_info" },
+      { "provider": "com.example.homewidgets.widgets.DayWidget", "info": "day_widget_info", "label": "Today" }
+    ]
   }
 }

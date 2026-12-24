@@ -4,8 +4,8 @@ import WidgetKit
 
 // The app writes this: HomeWidgets.write({ snapshot: { title: 'Hello', text: 'From the app' } })
 struct Snapshot: Decodable {
-    let title: String
-    let text: String
+    var title: String?
+    var text: String?
     // The taps the app has counted, and the ids of the last ones
     var taps: Int?
     var applied: [String]?

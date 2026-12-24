@@ -1,4 +1,5 @@
 {
+  "$schema": "{{schema}}",
   "appGroup": "group.{{appId}}",
   "ios": {
     "target": "HomeWidgets",

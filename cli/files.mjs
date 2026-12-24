@@ -3,6 +3,9 @@ import { dirname, join, relative, sep } from 'node:path';
 
 export class Problem extends Error {}
 
+/** What doctor names: what is missing, and what to do about it. */
+export const finding = (missing, fix = 'Run: npx capacitor-home-widgets sync') => ({ missing, fix });
+
 export const read = (file) => readFileSync(file, 'utf8');
 
 /** Writes only when the content differs, so a second run touches nothing. */
@@ -64,6 +67,13 @@ function removeEmptyFolders(root, folder) {
     if (!existsSync(full) || readdirSync(full).some((name) => name !== '.DS_Store')) return;
     rmSync(full, { recursive: true });
   }
+}
+
+/** Takes away what `mirror` put there, and its list. */
+export function unmirror(root, record) {
+  if (!existsSync(record)) return;
+  mirror(root, {}, record);
+  rmSync(record);
 }
 
 const same = (file, content) => content !== null && readFileSync(file).equals(Buffer.from(content));

@@ -34,8 +34,8 @@ try HomeWidgets.record("c", in: folder)
 try HomeWidgets.removeActions([first.id, "unknown", "../a"], in: folder)
 check(try names() == ["b", "c"], "only the named ones are removed")
 
-// A tap from a clock that was ahead stays before the next one
-try Data(#"{"name":"ahead","data":{},"at":""}"#.utf8).write(to: actions.appendingPathComponent("09000000000000000-x.json"))
+// A tap from a clock that was ahead stays before the next one. Unprotected, so this also runs on a locked Mac
+try Data(#"{"name":"ahead","data":{},"at":""}"#.utf8).write(to: actions.appendingPathComponent("09000000000000000-x.json"), options: .noFileProtection)
 try HomeWidgets.record("d", in: folder)
 check(try names() == ["b", "c", "ahead", "d"], "the order holds when the clock is set back")
 
@@ -48,7 +48,7 @@ for file in try FileManager.default.contentsOfDirectory(atPath: actions.path) wh
 let old = actions.appendingPathComponent(String(format: "%017lld-x.part", now - 7_200_000_000))
 let young = actions.appendingPathComponent(String(format: "%017lld-x.part", now))
 let damaged = actions.appendingPathComponent("00000000000000001-x.json")
-for file in [old, young, damaged] { try Data("{".utf8).write(to: file) }
+for file in [old, young, damaged] { try Data("{".utf8).write(to: file, options: .noFileProtection) }
 check(try names().count == 4, "a damaged one is skipped")
 check(![old, damaged].contains { FileManager.default.fileExists(atPath: $0.path) }, "a damaged one and an old leftover go")
 check(FileManager.default.fileExists(atPath: young.path), "one that may still be written stays")

@@ -22,6 +22,7 @@ import { walk } from '../cli/files.mjs';
 
 const require = createRequire(import.meta.url);
 const plist = require('plist');
+const xcode = require('xcode');
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const cli = join(root, 'cli/index.mjs');
 const assets = join(root, 'node_modules/@capacitor/cli/assets');
@@ -396,6 +397,126 @@ test('a renamed target leaves nothing of the old one', () => {
   );
   assert.ok(!existsSync(join(folder, 'ios/App/HomeWidgets')));
   lint(folder, PROJECT);
+});
+
+/** Every file but the project, and the project as its writer spells it, without the one setting `remove` leaves. */
+function withoutLeft(folder) {
+  const { [PROJECT]: _, ...rest } = hashes(folder);
+  const project = xcode.project(join(folder, PROJECT));
+  project.parseSync();
+  return [rest, project.writeSync().replace(/\t+CODE_SIGN_ENTITLEMENTS = App\/App\.entitlements;\n/g, '')];
+}
+
+test('remove takes out what sync put in, and sync brings it back', () => {
+  const folder = app();
+  const before = withoutLeft(folder);
+  run(folder, 'add');
+  const synced = hashes(folder);
+  const { code, out } = run(folder, 'remove');
+  assert.equal(code, 0);
+  assert.match(out, /Left: the App Group in ios\/App\/App\/App\.entitlements/);
+  assert.match(out, /Left: home-widgets\//);
+  lint(folder, PROJECT);
+  const removed = hashes(folder);
+  run(folder, 'remove');
+  assert.deepEqual(hashes(folder), removed);
+
+  run(folder, 'sync');
+  assert.deepEqual(hashes(folder), synced);
+  run(folder, 'remove');
+  rmSync(join(folder, 'home-widgets'), { recursive: true });
+  unlinkSync(join(folder, 'ios/App/App/App.entitlements'));
+  assert.deepEqual(withoutLeft(folder), before);
+});
+
+test("remove leaves another extension, also one embedded through this command's phase", () => {
+  for (const ours of [false, true]) {
+    const folder = app();
+    run(folder, 'add');
+    const other = join(folder, 'other');
+    cpSync(join(folder, 'home-widgets'), other, { recursive: true });
+    const config = JSON.parse(file(folder, 'home-widgets/config.json'));
+    writeFileSync(
+      join(other, 'config.json'),
+      JSON.stringify({ ...config, ios: { target: 'Second', bundleIdSuffix: 'second' } }),
+    );
+    // Make the first target someone else's, with or without the phase that embeds it
+    const phase = file(folder, PROJECT).match(/(\w{24}) \/\* Embed Foundation Extensions \*\/ = /)[1];
+    const text = file(folder, PROJECT).replaceAll('48574447', '11111111');
+    writeFileSync(join(folder, PROJECT), ours ? text.replaceAll(phase.replace('48574447', '11111111'), phase) : text);
+    unlinkSync(join(folder, 'ios/App/.home-widgets-files.json'));
+    const before = hashes(folder);
+    run(folder, 'sync', '--dir', 'other');
+    const synced = hashes(folder);
+    assert.notDeepEqual(synced, before);
+    assert.equal(run(folder, 'remove', '--dir', 'other').code, 0);
+    lint(folder, PROJECT);
+    assert.match(file(folder, PROJECT), /HomeWidgets\.appex in Embed Foundation Extensions/);
+    assert.equal(file(folder, PROJECT).includes('Second'), false);
+    run(folder, 'sync', '--dir', 'other');
+    assert.deepEqual(hashes(folder), synced);
+  }
+});
+
+test('doctor names the next step, also for a machine', () => {
+  const folder = app();
+  run(folder, 'add');
+  assert.deepEqual(JSON.parse(run(folder, 'doctor', '--json').out), { ios: [], android: [] });
+  rmSync(join(folder, 'ios'), { recursive: true });
+  writeFileSync(join(folder, MANIFEST), file(folder, MANIFEST).replace('.widgets.ExampleWidget', '.widgets.Other'));
+  const { code, out } = run(folder, 'doctor', '--json');
+  assert.equal(code, 1);
+  const missing = 'the receiver com.getcapacitor.myapp.widgets.ExampleWidget in the manifest';
+  const fix = 'Run: npx capacitor-home-widgets sync';
+  assert.deepEqual(JSON.parse(out), { ios: null, android: [{ missing, fix }] });
+  assert.ok(run(folder, 'doctor').out.includes(`Android: missing ${missing}. ${fix}`));
+  assert.equal(run(folder, 'sync', '--json').code, 1);
+});
+
+test('a wrong config.json is told key by key, before anything is written', () => {
+  const folder = app();
+  run(folder, 'add');
+  const good = JSON.parse(file(folder, 'home-widgets/config.json'));
+  assert.ok(existsSync(join(root, good.$schema.replace('../node_modules/capacitor-home-widgets/', ''))));
+  const synced = hashes(join(folder, 'ios'));
+  for (const [change, sentence] of [
+    [
+      { AppGroup: 'x' },
+      'AppGroup is not a key of this file. Did you mean appGroup? The keys here: $schema, appGroup, ios, android',
+    ],
+    [{ appGroup: undefined }, 'appGroup is missing: the App Group'],
+    [{ appGroup: 'com.example' }, 'appGroup is "com.example", and must be the App Group'],
+    [{ ios: { ...good.ios, zzz: 1 } }, 'ios.zzz is not a key of this file. The keys here: target'],
+    [{ ios: { ...good.ios, deploymentTarget: 16 } }, 'ios.deploymentTarget must be the lowest iOS'],
+    [{ ios: { ...good.ios, deploymentTarget: '15.0' } }, 'ios.deploymentTarget is "15.0", and must be'],
+    [{ android: { widgets: {} } }, 'android.widgets must be'],
+    [{ android: { widgets: [{ provider: 'com.a.B' }] } }, 'android.widgets[0].info is missing'],
+  ]) {
+    writeFileSync(join(folder, 'home-widgets/config.json'), JSON.stringify({ ...good, ...change }));
+    const { code, out } = run(folder, 'sync');
+    assert.equal(code, 1, sentence);
+    assert.ok(out.includes(`home-widgets/config.json: ${sentence}`), out);
+    assert.deepEqual(hashes(join(folder, 'ios')), synced);
+  }
+});
+
+test('an app name with quotes and signs reaches every file whole', () => {
+  const folder = app();
+  const name = 'Tom & "Ana\'s" <3';
+  writeFileSync(
+    join(folder, 'capacitor.config.ts'),
+    `export default { appId: 'com.getcapacitor.myapp', appName: \`${name}\` };\n`,
+  );
+  assert.equal(run(folder, 'add').code, 0);
+  assert.equal(JSON.parse(file(folder, 'home-widgets/config.json')).ios.displayName, name);
+  assert.equal(plist.parse(file(folder, 'ios/App/HomeWidgets/Info.plist')).CFBundleDisplayName, name);
+  const quoted = JSON.stringify(name);
+  assert.ok(file(folder, 'home-widgets/ios/Widgets.swift').includes(`title: ${quoted}`));
+  const java = walk(join(folder, 'home-widgets')).find((path) => path.endsWith('.java'));
+  assert.ok(file(folder, `home-widgets/${java}`).includes(`? ${quoted} :`));
+  for (const path of walk(join(folder, 'home-widgets'))) {
+    assert.doesNotMatch(file(folder, `home-widgets/${path}`), /\{\{|undefined/, path);
+  }
 });
 
 test('a missing platform is said, not failed', () => {

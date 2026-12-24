@@ -10,10 +10,12 @@
     "capacitor-home-widgets": "cli/index.mjs"
   },
   "files": [
+    "AGENTS.md",
     "android/src/main/",
     "android/build.gradle",
     "android/proguard-rules.pro",
     "cli/",
+    "config.schema.json",
     "dist/",
     "ios/Sources",
     "templates/",
@@ -67,6 +69,7 @@
   },
   "devDependencies": {
     "@capacitor/android": "^9.0.0",
+    "@capacitor/app": "^9.0.3",
     "@capacitor/cli": "^9.0.0",
     "@capacitor/core": "^9.0.0",
     "@capacitor/docgen": "^0.3.1",
