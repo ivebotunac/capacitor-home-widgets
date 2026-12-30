@@ -1,6 +1,6 @@
 {
   "name": "capacitor-home-widgets",
-  "version": "9.0.0",
+  "version": "9.0.1",
   "description": "Home screen and lock screen widgets for Capacitor apps: one call writes what they show, one command adds your SwiftUI and Android widgets to the generated native projects.",
   "main": "dist/plugin.cjs.js",
   "module": "dist/esm/index.js",
