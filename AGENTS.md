@@ -1,6 +1,6 @@
 # capacitor-home-widgets, for a coding agent
 
-Read this before you add or change a widget in an app. The [README](README.md) next to this file has complete recipes and the API.
+Read this before you add or change a widget in an app. The [README](README.md) next to this file has the API, and `docs/` the complete recipes: [drawing a widget](docs/widgets.md), [taps](docs/taps.md), [choosing what it shows](docs/choices.md), [the folder and the commands](docs/setup.md), [when something goes wrong](docs/troubleshooting.md).
 
 ## What it does
 
@@ -26,7 +26,7 @@ Run them in the folder of `capacitor.config`, with `ios/` and `android/` already
 | --- | --- |
 | What a widget looks like | `home-widgets/ios/*.swift`, `home-widgets/android/res/layout/*.xml` |
 | What it reads and works out | the `TimelineProvider` in Swift, `render` in the Java provider |
-| What a person can choose for it | `choices` in the snapshot; the `AppIntentConfiguration` in Swift, `android:configure` in `*_info.xml` (README, "Choosing what a widget shows") |
+| What a person can choose for it | `choices` in the snapshot; the `AppIntentConfiguration` in Swift, `android:configure` in `*_info.xml` ([how](docs/choices.md)) |
 | Its name and sizes in the gallery | the `Widget` in Swift, `home-widgets/android/res/xml/*_info.xml` |
 | Images of both platforms | `home-widgets/shared/` |
 | Colours and texts on Android | a file of a new name, not `strings.xml`, in `home-widgets/android/res/values/`; `values-night/` for dark |

@@ -17,6 +17,7 @@
     "cli/",
     "config.schema.json",
     "dist/",
+    "docs/",
     "ios/Sources",
     "templates/",
     "Package.swift",

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
@@ -13,9 +13,11 @@ import { scaffold } from '../cli/scaffold.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (path) => readFileSync(join(root, path), 'utf8');
-const readme = read('README.md');
+const guides = walk(join(root, 'docs')).map((name) => `docs/${name}`);
+const texts = ['README.md', ...guides];
+const all = texts.map(read).join('\n');
 const blocks = (language) =>
-  [...readme.matchAll(new RegExp(`^\`\`\`${language}\\n([\\s\\S]*?)^\`\`\``, 'gm'))].map(([, code]) => code.trim());
+  [...all.matchAll(new RegExp(`^\`\`\`${language}\\n([\\s\\S]*?)^\`\`\``, 'gm'))].map(([, code]) => code.trim());
 const flat = (text) => text.replace(/\s+/g, ' ').trim();
 
 /** What does not compile when each piece is a file of an app that has the plugin. */
@@ -43,7 +45,7 @@ function errors(pieces) {
   return ts.getPreEmitDiagnostics(program).map((found) => ts.flattenDiagnosticMessageText(found.messageText, '\n'));
 }
 
-test('the native code of the README is in the example, which is built', () => {
+test('the native code of the README and the guides is in the example, which is built', () => {
   const sources = walk(join(root, 'example-app/home-widgets')).filter((path) => /\.(swift|java|xml)$/.test(path));
   const built = sources.map((path) => ({ path, text: flat(read(`example-app/home-widgets/${path}`)) }));
   for (const language of ['swift', 'java', 'xml']) {
@@ -69,7 +71,7 @@ test('the example is what add writes, and the second widget', () => {
   }
 });
 
-test('the configs of the README are ones sync takes', () => {
+test('the configs of the guides are ones sync takes', () => {
   const folder = mkdtempSync(join(tmpdir(), 'docs-'));
   mkdirSync(join(folder, 'home-widgets'));
   const found = blocks('json');
@@ -80,7 +82,7 @@ test('the configs of the README are ones sync takes', () => {
   }
 });
 
-test('the TypeScript of the README compiles', () => {
+test('the TypeScript of the README and the guides compiles', () => {
   const wrong = "import { HomeWidgets } from 'capacitor-home-widgets';\nawait HomeWidgets.write({ snapshots: {} });";
   assert.equal(errors([wrong]).length, 1);
   const found = blocks('ts');
@@ -150,15 +152,17 @@ test('Package.swift names Capacitor by its repository', () => {
 
 test('links, commands and files the texts name exist', () => {
   const { bin, files } = JSON.parse(read('package.json'));
-  assert.ok(files.includes('AGENTS.md') && files.includes('config.schema.json'));
+  for (const name of ['AGENTS.md', 'config.schema.json', 'docs/']) assert.ok(files.includes(name), name);
   const usage = read('cli/index.mjs');
-  const anchors = [...readme.matchAll(/^#+ (.+)$/gm)].map(([, title]) =>
-    title
-      .toLowerCase()
-      .replace(/[^\w\- ]/g, '')
-      .replaceAll(' ', '-'),
-  );
-  for (const path of ['README.md', 'AGENTS.md', 'templates/README.md']) {
+  const anchors = (path) =>
+    [...read(path).matchAll(/^#+ (.+)$/gm)].map(([, title]) =>
+      title
+        .toLowerCase()
+        .replace(/[^\w\- ]/g, '')
+        .replaceAll(' ', '-'),
+    );
+  for (const guide of guides) assert.ok(read('README.md').includes(`](${guide})`), `README.md: ${guide}`);
+  for (const path of [...texts, 'AGENTS.md', 'CONTRIBUTING.md', 'templates/README.md']) {
     const text = read(path);
     for (const [, name] of text.matchAll(/npx ([\w-]+) (?=add|sync|doctor|remove)/g)) {
       if (name !== 'cap') assert.ok(bin[name], `${path}: ${name}`);
@@ -166,8 +170,10 @@ test('links, commands and files the texts name exist', () => {
     for (const [, command] of text.matchAll(/npx capacitor-home-widgets (\w+)/g)) {
       assert.match(usage, new RegExp(`\\b${command}\\b`), `${path}: ${command}`);
     }
-    for (const [, target] of text.matchAll(/\]\((?!http)([^)#]+)\)/g)) assert.ok(read(target), `${path}: ${target}`);
-    for (const [, anchor] of text.matchAll(/\]\(#([^)]+)\)/g))
-      assert.ok(anchors.includes(anchor), `${path}: #${anchor}`);
+    for (const [, target, anchor] of text.matchAll(/\]\((?!http)([^)#]*)(?:#([^)]+))?\)/g)) {
+      const file = target ? join(dirname(path), target) : path;
+      assert.ok(existsSync(join(root, file)), `${path}: ${target}`);
+      if (anchor) assert.ok(anchors(file).includes(anchor), `${path}: ${target}#${anchor}`);
+    }
   }
 });

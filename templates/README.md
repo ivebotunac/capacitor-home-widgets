@@ -18,4 +18,4 @@ After every change here:
 
 If this folder is not `home-widgets`, add `--dir {{dir}}` to both commands. Do not edit the copies in `ios/` and `android/`: `sync` writes over them.
 
-The app fills the widgets with `HomeWidgets.write({ snapshot })`. Rules, for people and for coding agents: `node_modules/capacitor-home-widgets/AGENTS.md`. Recipes: the README beside it.
+The app fills the widgets with `HomeWidgets.write({ snapshot })`. Rules, for people and for coding agents: `node_modules/capacitor-home-widgets/AGENTS.md`. Recipes: the `docs/` folder beside it.
