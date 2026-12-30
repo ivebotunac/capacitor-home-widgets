@@ -2,12 +2,14 @@
 <p align="center"><strong><code>capacitor-home-widgets</code></strong></p>
 <p align="center">
   Home screen and lock screen widgets for your Capacitor app.<br>
-  One call writes what they show, one command puts them into the iOS and Android projects.
+  One call writes what they show, one command puts them into the iOS and Android projects.<br>
+  Ready for coding agents: their instructions are in the package.
 </p>
 <p align="center">
   <a href="https://github.com/ivebotunac/capacitor-home-widgets/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/ivebotunac/capacitor-home-widgets/ci.yml?branch=main&style=flat-square&label=CI" alt="CI status"></a>
   <a href="https://www.npmjs.com/package/capacitor-home-widgets"><img src="https://img.shields.io/npm/v/capacitor-home-widgets?style=flat-square" alt="npm version"></a>
   <a href="#install"><img src="https://img.shields.io/badge/Capacitor-9-119eff?style=flat-square" alt="Capacitor 9"></a>
+  <a href="#for-coding-agents"><img src="https://img.shields.io/badge/coding_agents-ready-7c3aed?style=flat-square" alt="Ready for coding agents"></a>
   <a href="./LICENSE"><img src="https://img.shields.io/npm/l/capacitor-home-widgets?style=flat-square" alt="MIT license"></a>
 </p>
 
@@ -99,7 +101,23 @@ When something is missing, `npx capacitor-home-widgets doctor` names it and says
 | [Choosing what a widget shows](docs/choices.md)      | A widget each person sets up for themselves                                       |
 | [When something goes wrong](docs/troubleshooting.md) | What you see, why, and what to do                                                 |
 
-A coding agent starts with [AGENTS.md](AGENTS.md). It is in the npm package too, with the guides.
+## For coding agents
+
+The plugin is ready for Claude Code, Cursor, Codex and other coding agents. Its instructions, [AGENTS.md](AGENTS.md), are in
+the npm package with the guides, so an agent reads the ones for the version you have: the steps, the rules a widget keeps,
+and what it has to leave to you. Install the skill once and your agent finds them by itself:
+
+```bash
+npx skills add ivebotunac/capacitor-home-widgets
+```
+
+Or add this line to the `AGENTS.md` or `CLAUDE.md` of your app:
+
+```
+Before you touch a widget, read node_modules/capacitor-home-widgets/AGENTS.md.
+```
+
+Then ask for what you want, such as "add a widget with today's tasks and a button that ticks one off".
 
 ## Example app
 

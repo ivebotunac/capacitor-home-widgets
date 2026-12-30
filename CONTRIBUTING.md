@@ -27,6 +27,7 @@ npm run verify     # web, iOS and Android builds, and the tests
 
 - The API part of the README is written from the comments in `src/definitions.ts` by `npm run build`. Commit the result.
 - Native code in the README and in `docs/` is a piece of `example-app`, word for word. `npm test` checks it.
+- A change of what the plugin does also goes into `AGENTS.md` and `docs/`, which people's coding agents work from.
 - CI does not draw a widget. Say in the pull request which phone you tried it on.
 
 ## Pull requests

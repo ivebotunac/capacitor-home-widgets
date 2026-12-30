@@ -1,6 +1,6 @@
 # capacitor-home-widgets, for a coding agent
 
-Read this before you add or change a widget in an app. The [README](README.md) next to this file has the API, and `docs/` the complete recipes: [drawing a widget](docs/widgets.md), [taps](docs/taps.md), [choosing what it shows](docs/choices.md), [the folder and the commands](docs/setup.md), [when something goes wrong](docs/troubleshooting.md).
+Read this before you add or change a widget in an app. The [README](README.md) next to this file has the API, and `docs/` the complete recipes: [drawing a widget](docs/widgets.md), [taps](docs/taps.md), [choosing what it shows](docs/choices.md), [the folder and the commands](docs/setup.md), [when something goes wrong](docs/troubleshooting.md). To change the plugin itself, read [CONTRIBUTING.md](https://github.com/ivebotunac/capacitor-home-widgets/blob/main/CONTRIBUTING.md).
 
 ## What it does
 
@@ -14,18 +14,19 @@ It does not draw: you write the views, in SwiftUI and in Android layouts. It has
 
 Run them in the folder of `capacitor.config`, with `ios/` and `android/` already added.
 
-1. `npm install capacitor-home-widgets && npx cap sync`
+1. Look at the app's Capacitor: `npm ls @capacitor/core`. The plugin needs 9. Then `npm install capacitor-home-widgets && npx cap sync`.
 2. `npx capacitor-home-widgets add`, once. It writes an example into `home-widgets/`.
 3. Edit the views in `home-widgets/`, and call `HomeWidgets.write` in the app wherever the numbers change and on every start.
 4. `npx capacitor-home-widgets sync` after every change in `home-widgets/`.
-5. `npx capacitor-home-widgets doctor`, or `doctor --json`. It exits 1 and names each thing missing with its fix.
+5. `npx capacitor-home-widgets doctor`, or `doctor --json`. It exits 1 and names each thing missing with its fix. A platform with no native project is only named.
+6. Build both platforms, then say what is left for a person.
 
 ## Which file for what
 
 | To change | Edit |
 | --- | --- |
 | What a widget looks like | `home-widgets/ios/*.swift`, `home-widgets/android/res/layout/*.xml` |
-| What it reads and works out | the `TimelineProvider` in Swift, `render` in the Java provider |
+| What it reads and works out | the `TimelineProvider` in Swift, `render` in the Java provider ([the helpers](docs/widgets.md#the-helpers)) |
 | What a person can choose for it | `choices` in the snapshot; the `AppIntentConfiguration` in Swift, `android:configure` in `*_info.xml` ([how](docs/choices.md)) |
 | Its name and sizes in the gallery | the `Widget` in Swift, `home-widgets/android/res/xml/*_info.xml` |
 | Images of both platforms | `home-widgets/shared/` |
@@ -37,7 +38,7 @@ Never edit what `sync` copied into `ios/App/<target>/` or `android/app/src/main/
 ## Rules a widget keeps
 
 - Write finished values and texts. A widget does not call your API or your app's code.
-- Write a number with the date it belongs to and compare it with today when drawing. The widget is redrawn at midnight with the app closed, and must not show yesterday's number as today's. On iOS `HomeWidgets.dates()` gives the entries, four midnights ahead.
+- Write a number with the date it belongs to and compare it with today when drawing. The widget is redrawn at midnight with the app closed, and must not show yesterday's number as today's. On iOS `HomeWidgets.dates()` gives the entries, four midnights ahead. The same goes for a tap that waits: its day is in `at`.
 - Every field can be missing: before the first `write`, and after an update that adds a field. In Swift make the fields optional.
 - `write` replaces the whole snapshot, which all widgets share.
 - Write a signed-out snapshot or call `clear()` at sign-out.

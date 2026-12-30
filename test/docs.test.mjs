@@ -163,8 +163,10 @@ test('Package.swift names Capacitor by its repository', () => {
 });
 
 test('links, commands and files the texts name exist', () => {
-  const { bin, files } = JSON.parse(read('package.json'));
-  for (const name of ['AGENTS.md', 'config.schema.json', 'docs/']) assert.ok(files.includes(name), name);
+  const { bin, files, name: plugin } = JSON.parse(read('package.json'));
+  for (const name of ['AGENTS.md', 'config.schema.json', 'docs/', 'skills/']) assert.ok(files.includes(name), name);
+  const skill = `skills/${plugin}/SKILL.md`;
+  assert.match(read(skill), new RegExp(`^---\\nname: ${plugin}\\ndescription: .{1,1024}\\n`));
   const usage = read('cli/index.mjs');
   const anchors = (path) =>
     [...read(path).matchAll(/^#+ (.+)$/gm)].map(([, title]) =>
@@ -173,11 +175,13 @@ test('links, commands and files the texts name exist', () => {
         .replace(/[^\w\- ]/g, '')
         .replaceAll(' ', '-'),
     );
-  for (const guide of guides) assert.ok(read('README.md').includes(`](${guide})`), `README.md: ${guide}`);
-  for (const path of [...texts, 'AGENTS.md', 'CONTRIBUTING.md', 'templates/README.md']) {
+  for (const guide of guides) {
+    for (const path of ['README.md', 'AGENTS.md']) assert.ok(read(path).includes(`](${guide})`), `${path}: ${guide}`);
+  }
+  for (const path of [...texts, 'AGENTS.md', skill, 'CONTRIBUTING.md', 'templates/README.md']) {
     const text = read(path);
     for (const [, name] of text.matchAll(/npx ([\w-]+) (?=add|sync|doctor|remove)/g)) {
-      if (name !== 'cap') assert.ok(bin[name], `${path}: ${name}`);
+      if (name !== 'cap' && name !== 'skills') assert.ok(bin[name], `${path}: ${name}`);
     }
     for (const [, command] of text.matchAll(/npx capacitor-home-widgets (\w+)/g)) {
       assert.match(usage, new RegExp(`\\b${command}\\b`), `${path}: ${command}`);
