@@ -44,7 +44,9 @@ Leave out `ios` or `android` to skip that platform. A widget of Android can also
 
 `--dir <path>` uses another folder than `home-widgets`.
 
-`sync` is safe to repeat: a second run changes nothing. It takes away the files an earlier run added and you have since removed, and it refuses to write over a file it did not add. Run it again after `npx cap add`, after changing the folder, and after changing the app's version or signing team, which the widget target copies from the app target. Until then `doctor` names a version or a bundle id that does not fit the app's, and every file that differs from its copy.
+`sync` is safe to repeat: a second run changes nothing. It takes away the files an earlier run added and you have since removed, and it refuses to write over a file it did not add. Run it again after `npx cap add`, after changing the folder, and after changing the app's version or signing team, which the widget target copies from the app target. Until then `doctor` names a version or a bundle id that does not fit the app's, and every file that differs from its copy. A platform without its native project does not count as missing: it is named, `null` in `--json`, and the exit code stays 0.
+
+`sync` keeps the list of what it added in `ios/App/.home-widgets-files.json` and `android/app/.home-widgets-files.json`. Where `ios/` and `android/` are in git, commit these two with them: without the list the next change of a widget stops `sync`, which takes its own copy for a file of yours.
 
 On iOS the app's bundle id must be in the Xcode project: `sync` does not read an `.xcconfig`, and stops when it finds none. Setting names in needless quotes lose them, as when Xcode saves the project.
 

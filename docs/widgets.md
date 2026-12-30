@@ -26,6 +26,31 @@ A provider extends `HomeWidgetProvider` and answers `RemoteViews` from `render`;
 
 `render` runs on every write, after a resize, at midnight, at those hours and when the clock or the time zone changes. The alarm is inexact and does not wake the phone. `HomeWidgetStore.read(context)` returns the snapshot anywhere else in your code.
 
+## The helpers
+
+In Swift `HomeWidgets`, which `sync` copies beside your files, so there is nothing to import:
+
+| Swift                                                  | What it gives                                                    |
+| ------------------------------------------------------ | ---------------------------------------------------------------- |
+| `snapshot()`                                           | The snapshot as your `Decodable`, or `nil`                       |
+| `dates(hours: [Int])`                                  | The moments of the timeline: now, midnights and the hours        |
+| `record(_ name: String, _ data: [String: Any]) throws` | Keeps a tap, from the `AppIntent` of a [button](taps.md)         |
+| `actions() -> [HomeWidgets.Action]`                    | The taps that wait, oldest first                                 |
+| `choices(_ kind: String) -> [HomeWidgets.Choice]`      | What the snapshot offers to [choose](choices.md) for that widget |
+
+In Java the methods of `ai.techprimo.homewidgets.HomeWidgetProvider`, which your provider extends:
+
+| Java                                                                                                | What it does                                                                               |
+| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `RemoteViews render(Context context, int widgetId, JSONObject snapshot, int widthDp, int heightDp)` | Yours: draws one widget; `snapshot` is `null` without one                                  |
+| `int[] hours(JSONObject snapshot)`                                                                  | Yours, if you like: hours to redraw at besides midnight; `snapshot` can be `null` here too |
+| `PendingIntent open(Context context, String url)`                                                   | A tap that opens the app; `url` may be `null`                                              |
+| `PendingIntent action(Context context, String name, JSONObject data)`                               | A tap that is kept; `data` may be `null`                                                   |
+| `static List<HomeWidgetAction> actions(Context context)`                                            | The taps that wait, oldest first                                                           |
+| `static String choice(Context context, int widgetId)`                                               | The id chosen for this widget, or `null`                                                   |
+
+`HomeWidgetAction` and `HomeWidgetStore` are in the same package, `ai.techprimo.homewidgets`.
+
 ## Change the look
 
 Edit the body of `ExampleView` in `home-widgets/ios/Widgets.swift` and `home-widgets/android/res/layout/example_widget.xml`, then run `sync` and build. An Android widget takes only the [views of RemoteViews](https://developer.android.com/reference/android/widget/RemoteViews): `TextView`, `ImageView`, `Button`, `ProgressBar`, `LinearLayout`, `FrameLayout` and a few more, and no `ConstraintLayout`.

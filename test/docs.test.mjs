@@ -58,6 +58,18 @@ test('the native code of the README and the guides is in the example, which is b
   }
 });
 
+test('the helpers the guide lists are in the native code', () => {
+  const swift = read('ios/Sources/HomeWidgetsPlugin/HomeWidgetsShared.swift');
+  const java = flat(read('android/src/main/java/ai/techprimo/homewidgets/HomeWidgetProvider.java'));
+  const list = read('docs/widgets.md').match(/^## The helpers\n([\s\S]*?)^## /m)[1];
+  const rows = [...list.matchAll(/^\| `([^`]+)`/gm)].map(([, call]) => call);
+  assert.equal(rows.length, 11);
+  for (const call of rows) {
+    if (call.includes('Context') || call.includes('JSONObject')) assert.ok(java.includes(call), call);
+    else assert.match(swift, new RegExp(`static func ${call.match(/^\w+/)[0]}\\b`), call);
+  }
+});
+
 test('the example is what add writes, and the second widget', () => {
   const folder = mkdtempSync(join(tmpdir(), 'docs-'));
   writeFileSync(
