@@ -11,6 +11,15 @@
   <a href="./LICENSE"><img src="https://img.shields.io/npm/l/capacitor-home-widgets?style=flat-square" alt="MIT license"></a>
 </p>
 
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ivebotunac/capacitor-home-widgets/main/.github/images/widgets-ios.webp" width="698" alt="Six widgets on iOS: counters with buttons, a level, a greeting and a week in dark colours">
+</p>
+<p align="center"><sub>On iOS. The buttons count while the app stays closed.</sub></p>
+<p align="center">
+  <img src="https://raw.githubusercontent.com/ivebotunac/capacitor-home-widgets/main/.github/images/widgets-android.webp" width="698" alt="Two widgets on Android, a list of notes and a record button with the latest notes, each in light and dark colours">
+</p>
+<p align="center"><sub>On Android, in light and dark. A tap on a row opens it in the app.</sub></p>
+
 You draw the widgets, in SwiftUI and in Android layouts, and keep them in one folder in git. The plugin does the rest: the
 widget extension in Xcode, the App Group, the Android manifest, the data and the redraw at midnight.
 
